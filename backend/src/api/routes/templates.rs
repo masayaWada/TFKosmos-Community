@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use axum::{
     extract::{Path, Query, State},
     response::Json,
@@ -18,12 +19,12 @@ pub fn router(service: Arc<TemplateService>) -> Router {
         .route("/", get(list_templates))
         // Use wildcard pattern to handle template names with slashes (e.g., aws/cleanup_access_key.tf.j2)
         // Note: preview and validate routes use a different path structure since catch-all must be at the end
-        .route("/preview/*template_name", post(preview_template))
-        .route("/validate/*template_name", post(validate_template))
-        .route("/*template_name", get(get_template))
-        .route("/*template_name", put(update_template))
-        .route("/*template_name", post(create_template))
-        .route("/*template_name", delete(delete_template))
+        .route("/preview/{*template_name}", post(preview_template))
+        .route("/validate/{*template_name}", post(validate_template))
+        .route("/{*template_name}", get(get_template))
+        .route("/{*template_name}", put(update_template))
+        .route("/{*template_name}", post(create_template))
+        .route("/{*template_name}", delete(delete_template))
         .with_state(service)
 }
 
@@ -152,7 +153,7 @@ mod tests {
         let app = Router::new()
             .nest("/api/templates", router(service))
             .layer(ServiceBuilder::new().layer(CorsLayer::permissive()));
-        TestServer::new(app.into_make_service()).unwrap()
+        TestServer::new(app.into_make_service())
     }
 
     #[tokio::test]

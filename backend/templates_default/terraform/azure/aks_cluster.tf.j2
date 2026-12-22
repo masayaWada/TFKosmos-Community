@@ -1,0 +1,41 @@
+resource "azurerm_kubernetes_cluster" "{{ resource_name }}" {
+  name                = "{{ cluster.name }}"
+{% if cluster.resource_group %}
+  resource_group_name = "{{ cluster.resource_group }}"
+{% endif %}
+{% if cluster.location %}
+  location            = "{{ cluster.location }}"
+{% endif %}
+{% if cluster.dns_prefix %}
+  dns_prefix          = "{{ cluster.dns_prefix }}"
+{% endif %}
+{% if cluster.kubernetes_version %}
+  kubernetes_version  = "{{ cluster.kubernetes_version }}"
+{% endif %}
+
+{% if cluster.agent_pool_profiles %}
+{% for pool in cluster.agent_pool_profiles %}
+  default_node_pool {
+{% if pool.name %}
+    name       = "{{ pool.name }}"
+{% endif %}
+{% if pool.count %}
+    node_count = {{ pool.count }}
+{% endif %}
+{% if pool.vmSize or pool.vm_size %}
+    vm_size    = "{{ pool.vmSize | default(pool.vm_size) }}"
+{% endif %}
+  }
+{% endfor %}
+{% else %}
+  default_node_pool {
+    name       = "default"
+    node_count = 1
+    vm_size    = "Standard_DS2_v2"
+  }
+{% endif %}
+
+  identity {
+    type = "SystemAssigned"
+  }
+}

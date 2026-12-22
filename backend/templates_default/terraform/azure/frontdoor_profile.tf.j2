@@ -1,0 +1,7 @@
+resource "azurerm_cdn_frontdoor_profile" "{{ resource_name }}" {
+  name                = "{{ profile.name }}"
+{% if profile.resource_group %}
+  resource_group_name = "{{ profile.resource_group }}"
+{% endif %}
+  sku_name            = "{{ profile.sku_name | default('Standard_AzureFrontDoor', true) }}"
+}

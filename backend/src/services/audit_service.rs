@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Write};
@@ -99,6 +100,9 @@ pub struct AuditService {
     cache: Arc<RwLock<Vec<AuditEntry>>>,
     /// キャッシュの最大サイズ
     max_cache_size: usize,
+    #[cfg(feature = "persistence")]
+    repo:
+        Option<Arc<dyn crate::infra::persistence::repositories::audit_repository::AuditRepository>>,
 }
 
 impl AuditService {
@@ -107,7 +111,19 @@ impl AuditService {
             log_dir,
             cache: Arc::new(RwLock::new(Vec::new())),
             max_cache_size: 1000,
+            #[cfg(feature = "persistence")]
+            repo: None,
         }
+    }
+
+    /// Enterprise永続化リポジトリを設定
+    #[cfg(feature = "persistence")]
+    pub fn with_repository(
+        mut self,
+        repo: Arc<dyn crate::infra::persistence::repositories::audit_repository::AuditRepository>,
+    ) -> Self {
+        self.repo = Some(repo);
+        self
     }
 
     #[cfg(test)]
@@ -116,6 +132,8 @@ impl AuditService {
             log_dir,
             cache: Arc::new(RwLock::new(Vec::new())),
             max_cache_size,
+            #[cfg(feature = "persistence")]
+            repo: None,
         }
     }
 
@@ -258,7 +276,7 @@ impl AuditService {
         }
 
         // 新しい順にソートし、limitを適用
-        entries.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+        entries.sort_by_key(|b| std::cmp::Reverse(b.timestamp));
         entries.truncate(query.limit);
 
         Ok(entries)

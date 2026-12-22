@@ -8,24 +8,44 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tracing::info;
 
+use crate::infra::aws::apigateway_scanner::AwsApiGatewayScanner;
 use crate::infra::aws::client_factory::AwsClientFactory;
+use crate::infra::aws::cloudfront_scanner::AwsCloudFrontScanner;
 use crate::infra::aws::cloudwatch_scanner::AwsCloudWatchSNSScanner;
 use crate::infra::aws::dynamodb_scanner::AwsDynamoDBScanner;
 use crate::infra::aws::ec2_scanner::AwsEc2Scanner;
+use crate::infra::aws::ecs_scanner::AwsEcsScanner;
+use crate::infra::aws::eks_scanner::AwsEksScanner;
 use crate::infra::aws::elb_scanner::AwsELBScanner;
+use crate::infra::aws::eventbridge_scanner::AwsEventBridgeScanner;
+use crate::infra::aws::kms_scanner::AwsKmsScanner;
 use crate::infra::aws::lambda_scanner::AwsLambdaScanner;
 use crate::infra::aws::rds_scanner::AwsRdsScanner;
+use crate::infra::aws::real_apigateway_client::RealApiGatewayClient;
+use crate::infra::aws::real_cloudfront_client::RealCloudFrontClient;
 use crate::infra::aws::real_cloudwatch_client::RealCloudWatchClient;
 use crate::infra::aws::real_dynamodb_client::RealDynamoDBClient;
 use crate::infra::aws::real_ec2_client::RealEc2Client;
+use crate::infra::aws::real_ecs_client::RealEcsClient;
+use crate::infra::aws::real_eks_client::RealEksClient;
 use crate::infra::aws::real_elb_client::RealELBClient;
+use crate::infra::aws::real_eventbridge_client::RealEventBridgeClient;
+use crate::infra::aws::real_kms_client::RealKmsClient;
 use crate::infra::aws::real_lambda_client::RealLambdaClient;
 use crate::infra::aws::real_rds_client::RealRdsClient;
+use crate::infra::aws::real_route53_client::RealRoute53Client;
 use crate::infra::aws::real_s3_client::RealS3Client;
+use crate::infra::aws::real_secretsmanager_client::RealSecretsManagerClient;
 use crate::infra::aws::real_sns_client::RealSNSClient;
+use crate::infra::aws::real_sqs_client::RealSqsClient;
+use crate::infra::aws::real_wafv2_client::RealWafV2Client;
+use crate::infra::aws::route53_scanner::AwsRoute53Scanner;
 use crate::infra::aws::s3_scanner::AwsS3Scanner;
 use crate::infra::aws::scanner::AwsIamScanner;
+use crate::infra::aws::secretsmanager_scanner::AwsSecretsManagerScanner;
+use crate::infra::aws::sqs_scanner::AwsSqsScanner;
 use crate::infra::aws::vpc_scanner::AwsVpcScanner;
+use crate::infra::aws::wafv2_scanner::AwsWafV2Scanner;
 use crate::infra::provider_trait::{CloudProviderScanner, ResourceTemplate};
 use crate::models::ScanConfig;
 
@@ -190,6 +210,106 @@ impl CloudProviderScanner for AwsProvider {
                 template_path: "aws/sns_subscription.tf.j2",
                 provider: "aws",
             },
+            // ECS
+            ResourceTemplate {
+                resource_type: "ecs_clusters",
+                template_path: "aws/ecs_cluster.tf.j2",
+                provider: "aws",
+            },
+            ResourceTemplate {
+                resource_type: "ecs_services",
+                template_path: "aws/ecs_service.tf.j2",
+                provider: "aws",
+            },
+            ResourceTemplate {
+                resource_type: "ecs_task_definitions",
+                template_path: "aws/ecs_task_definition.tf.j2",
+                provider: "aws",
+            },
+            // EKS
+            ResourceTemplate {
+                resource_type: "eks_clusters",
+                template_path: "aws/eks_cluster.tf.j2",
+                provider: "aws",
+            },
+            ResourceTemplate {
+                resource_type: "eks_node_groups",
+                template_path: "aws/eks_node_group.tf.j2",
+                provider: "aws",
+            },
+            // SQS
+            ResourceTemplate {
+                resource_type: "sqs_queues",
+                template_path: "aws/sqs_queue.tf.j2",
+                provider: "aws",
+            },
+            // Secrets Manager
+            ResourceTemplate {
+                resource_type: "secrets",
+                template_path: "aws/secrets_manager_secret.tf.j2",
+                provider: "aws",
+            },
+            // KMS
+            ResourceTemplate {
+                resource_type: "kms_keys",
+                template_path: "aws/kms_key.tf.j2",
+                provider: "aws",
+            },
+            ResourceTemplate {
+                resource_type: "kms_aliases",
+                template_path: "aws/kms_alias.tf.j2",
+                provider: "aws",
+            },
+            // Route53
+            ResourceTemplate {
+                resource_type: "hosted_zones",
+                template_path: "aws/route53_zone.tf.j2",
+                provider: "aws",
+            },
+            ResourceTemplate {
+                resource_type: "route53_records",
+                template_path: "aws/route53_record.tf.j2",
+                provider: "aws",
+            },
+            // EventBridge
+            ResourceTemplate {
+                resource_type: "eventbridge_rules",
+                template_path: "aws/eventbridge_rule.tf.j2",
+                provider: "aws",
+            },
+            ResourceTemplate {
+                resource_type: "eventbridge_targets",
+                template_path: "aws/eventbridge_target.tf.j2",
+                provider: "aws",
+            },
+            // CloudFront
+            ResourceTemplate {
+                resource_type: "cloudfront_distributions",
+                template_path: "aws/cloudfront_distribution.tf.j2",
+                provider: "aws",
+            },
+            // API Gateway
+            ResourceTemplate {
+                resource_type: "rest_apis",
+                template_path: "aws/apigateway_rest_api.tf.j2",
+                provider: "aws",
+            },
+            ResourceTemplate {
+                resource_type: "http_apis",
+                template_path: "aws/apigatewayv2_http_api.tf.j2",
+                provider: "aws",
+            },
+            // WAFv2
+            ResourceTemplate {
+                resource_type: "waf_web_acls",
+                template_path: "aws/wafv2_web_acl.tf.j2",
+                provider: "aws",
+            },
+            ResourceTemplate {
+                resource_type: "waf_rule_groups",
+                template_path: "aws/wafv2_rule_group.tf.j2",
+                provider: "aws",
+            },
         ]
     }
 
@@ -257,6 +377,51 @@ impl CloudProviderScanner for AwsProvider {
         let has_cw_sns_targets = config.scan_targets.keys().any(|k| {
             ["cloudwatch_alarms", "sns_topics", "sns_subscriptions"].contains(&k.as_str())
         }) && config.scan_targets.values().any(|&v| v);
+        let has_ecs_targets = config.scan_targets.keys().any(|k| {
+            ["ecs_clusters", "ecs_services", "ecs_task_definitions"].contains(&k.as_str())
+        }) && config.scan_targets.values().any(|&v| v);
+        let has_sqs_targets = config
+            .scan_targets
+            .get("sqs_queues")
+            .copied()
+            .unwrap_or(false);
+        let has_secretsmanager_targets =
+            config.scan_targets.get("secrets").copied().unwrap_or(false);
+        let has_kms_targets = config
+            .scan_targets
+            .keys()
+            .any(|k| ["kms_keys", "kms_aliases"].contains(&k.as_str()))
+            && config.scan_targets.values().any(|&v| v);
+        let has_route53_targets = config
+            .scan_targets
+            .keys()
+            .any(|k| ["hosted_zones", "route53_records"].contains(&k.as_str()))
+            && config.scan_targets.values().any(|&v| v);
+        let has_eventbridge_targets = config
+            .scan_targets
+            .keys()
+            .any(|k| ["eventbridge_rules", "eventbridge_targets"].contains(&k.as_str()))
+            && config.scan_targets.values().any(|&v| v);
+        let has_eks_targets = config
+            .scan_targets
+            .keys()
+            .any(|k| ["eks_clusters", "eks_node_groups"].contains(&k.as_str()))
+            && config.scan_targets.values().any(|&v| v);
+        let has_cloudfront_targets = config
+            .scan_targets
+            .get("cloudfront_distributions")
+            .copied()
+            .unwrap_or(false);
+        let has_apigateway_targets = config
+            .scan_targets
+            .keys()
+            .any(|k| ["rest_apis", "http_apis"].contains(&k.as_str()))
+            && config.scan_targets.values().any(|&v| v);
+        let has_wafv2_targets = config
+            .scan_targets
+            .keys()
+            .any(|k| ["waf_web_acls", "waf_rule_groups"].contains(&k.as_str()))
+            && config.scan_targets.values().any(|&v| v);
 
         // 非IAMリソースのスキャン対象数を計算
         let non_iam_total: usize = config
@@ -502,8 +667,334 @@ impl CloudProviderScanner for AwsProvider {
             }
         };
 
+        let ecs_future = {
+            let config = config.clone();
+            let cb = callback.clone();
+            let completed = completed.clone();
+            let sem = semaphore.clone();
+            async move {
+                let _permit = sem.acquire().await.expect("semaphore closed");
+                if !has_ecs_targets {
+                    return Ok::<_, anyhow::Error>(serde_json::Map::new());
+                }
+                info!("ECSスキャンを開始");
+                let ecs_client = AwsClientFactory::create_ecs_client(
+                    config.profile.clone(),
+                    config.assume_role_arn.clone(),
+                    config.assume_role_session_name.clone(),
+                )
+                .await
+                .context("ECSクライアントの作成に失敗")?;
+
+                let ecs_scanner =
+                    AwsEcsScanner::new(config, Arc::new(RealEcsClient::new(ecs_client)));
+                let mut map = serde_json::Map::new();
+                ecs_scanner
+                    .scan_into(&mut map, &**cb, &completed, non_iam_total)
+                    .await?;
+                Ok(map)
+            }
+        };
+
+        let sqs_future = {
+            let config = config.clone();
+            let cb = callback.clone();
+            let completed = completed.clone();
+            let sem = semaphore.clone();
+            async move {
+                let _permit = sem.acquire().await.expect("semaphore closed");
+                if !has_sqs_targets {
+                    return Ok::<_, anyhow::Error>(serde_json::Map::new());
+                }
+                info!("SQSスキャンを開始");
+                let sqs_client = AwsClientFactory::create_sqs_client(
+                    config.profile.clone(),
+                    config.assume_role_arn.clone(),
+                    config.assume_role_session_name.clone(),
+                )
+                .await
+                .context("SQSクライアントの作成に失敗")?;
+
+                let sqs_scanner =
+                    AwsSqsScanner::new(config, Arc::new(RealSqsClient::new(sqs_client)));
+                let mut map = serde_json::Map::new();
+                sqs_scanner
+                    .scan_into(&mut map, &**cb, &completed, non_iam_total)
+                    .await?;
+                Ok(map)
+            }
+        };
+
+        let secretsmanager_future = {
+            let config = config.clone();
+            let cb = callback.clone();
+            let completed = completed.clone();
+            let sem = semaphore.clone();
+            async move {
+                let _permit = sem.acquire().await.expect("semaphore closed");
+                if !has_secretsmanager_targets {
+                    return Ok::<_, anyhow::Error>(serde_json::Map::new());
+                }
+                info!("Secrets Managerスキャンを開始");
+                let sm_client = AwsClientFactory::create_secretsmanager_client(
+                    config.profile.clone(),
+                    config.assume_role_arn.clone(),
+                    config.assume_role_session_name.clone(),
+                )
+                .await
+                .context("Secrets Managerクライアントの作成に失敗")?;
+
+                let sm_scanner = AwsSecretsManagerScanner::new(
+                    config,
+                    Arc::new(RealSecretsManagerClient::new(sm_client)),
+                );
+                let mut map = serde_json::Map::new();
+                sm_scanner
+                    .scan_into(&mut map, &**cb, &completed, non_iam_total)
+                    .await?;
+                Ok(map)
+            }
+        };
+
+        let kms_future = {
+            let config = config.clone();
+            let cb = callback.clone();
+            let completed = completed.clone();
+            let sem = semaphore.clone();
+            async move {
+                let _permit = sem.acquire().await.expect("semaphore closed");
+                if !has_kms_targets {
+                    return Ok::<_, anyhow::Error>(serde_json::Map::new());
+                }
+                info!("KMSスキャンを開始");
+                let kms_client = AwsClientFactory::create_kms_client(
+                    config.profile.clone(),
+                    config.assume_role_arn.clone(),
+                    config.assume_role_session_name.clone(),
+                )
+                .await
+                .context("KMSクライアントの作成に失敗")?;
+
+                let kms_scanner =
+                    AwsKmsScanner::new(config, Arc::new(RealKmsClient::new(kms_client)));
+                let mut map = serde_json::Map::new();
+                kms_scanner
+                    .scan_into(&mut map, &**cb, &completed, non_iam_total)
+                    .await?;
+                Ok(map)
+            }
+        };
+
+        let route53_future = {
+            let config = config.clone();
+            let cb = callback.clone();
+            let completed = completed.clone();
+            let sem = semaphore.clone();
+            async move {
+                let _permit = sem.acquire().await.expect("semaphore closed");
+                if !has_route53_targets {
+                    return Ok::<_, anyhow::Error>(serde_json::Map::new());
+                }
+                info!("Route53スキャンを開始");
+                let route53_client = AwsClientFactory::create_route53_client(
+                    config.profile.clone(),
+                    config.assume_role_arn.clone(),
+                    config.assume_role_session_name.clone(),
+                )
+                .await
+                .context("Route53クライアントの作成に失敗")?;
+
+                let route53_scanner = AwsRoute53Scanner::new(
+                    config,
+                    Arc::new(RealRoute53Client::new(route53_client)),
+                );
+                let mut map = serde_json::Map::new();
+                route53_scanner
+                    .scan_into(&mut map, &**cb, &completed, non_iam_total)
+                    .await?;
+                Ok(map)
+            }
+        };
+
+        let eventbridge_future = {
+            let config = config.clone();
+            let cb = callback.clone();
+            let completed = completed.clone();
+            let sem = semaphore.clone();
+            async move {
+                let _permit = sem.acquire().await.expect("semaphore closed");
+                if !has_eventbridge_targets {
+                    return Ok::<_, anyhow::Error>(serde_json::Map::new());
+                }
+                info!("EventBridgeスキャンを開始");
+                let eb_client = AwsClientFactory::create_eventbridge_client(
+                    config.profile.clone(),
+                    config.assume_role_arn.clone(),
+                    config.assume_role_session_name.clone(),
+                )
+                .await
+                .context("EventBridgeクライアントの作成に失敗")?;
+
+                let eb_scanner = AwsEventBridgeScanner::new(
+                    config,
+                    Arc::new(RealEventBridgeClient::new(eb_client)),
+                );
+                let mut map = serde_json::Map::new();
+                eb_scanner
+                    .scan_into(&mut map, &**cb, &completed, non_iam_total)
+                    .await?;
+                Ok(map)
+            }
+        };
+
+        let eks_future = {
+            let config = config.clone();
+            let cb = callback.clone();
+            let completed = completed.clone();
+            let sem = semaphore.clone();
+            async move {
+                let _permit = sem.acquire().await.expect("semaphore closed");
+                if !has_eks_targets {
+                    return Ok::<_, anyhow::Error>(serde_json::Map::new());
+                }
+                info!("EKSスキャンを開始");
+                let eks_client = AwsClientFactory::create_eks_client(
+                    config.profile.clone(),
+                    config.assume_role_arn.clone(),
+                    config.assume_role_session_name.clone(),
+                )
+                .await
+                .context("EKSクライアントの作成に失敗")?;
+
+                let eks_scanner =
+                    AwsEksScanner::new(config, Arc::new(RealEksClient::new(eks_client)));
+                let mut map = serde_json::Map::new();
+                eks_scanner
+                    .scan_into(&mut map, &**cb, &completed, non_iam_total)
+                    .await?;
+                Ok(map)
+            }
+        };
+
+        let cloudfront_future = {
+            let config = config.clone();
+            let cb = callback.clone();
+            let completed = completed.clone();
+            let sem = semaphore.clone();
+            async move {
+                let _permit = sem.acquire().await.expect("semaphore closed");
+                if !has_cloudfront_targets {
+                    return Ok::<_, anyhow::Error>(serde_json::Map::new());
+                }
+                info!("CloudFrontスキャンを開始");
+                let cf_client = AwsClientFactory::create_cloudfront_client(
+                    config.profile.clone(),
+                    config.assume_role_arn.clone(),
+                    config.assume_role_session_name.clone(),
+                )
+                .await
+                .context("CloudFrontクライアントの作成に失敗")?;
+
+                let cf_scanner = AwsCloudFrontScanner::new(
+                    config,
+                    Arc::new(RealCloudFrontClient::new(cf_client)),
+                );
+                let mut map = serde_json::Map::new();
+                cf_scanner
+                    .scan_into(&mut map, &**cb, &completed, non_iam_total)
+                    .await?;
+                Ok(map)
+            }
+        };
+
+        let apigateway_future = {
+            let config = config.clone();
+            let cb = callback.clone();
+            let completed = completed.clone();
+            let sem = semaphore.clone();
+            async move {
+                let _permit = sem.acquire().await.expect("semaphore closed");
+                if !has_apigateway_targets {
+                    return Ok::<_, anyhow::Error>(serde_json::Map::new());
+                }
+                info!("API Gatewayスキャンを開始");
+                let apigw_client = AwsClientFactory::create_apigateway_client(
+                    config.profile.clone(),
+                    config.assume_role_arn.clone(),
+                    config.assume_role_session_name.clone(),
+                )
+                .await
+                .context("API Gatewayクライアントの作成に失敗")?;
+
+                let apigwv2_client = AwsClientFactory::create_apigatewayv2_client(
+                    config.profile.clone(),
+                    config.assume_role_arn.clone(),
+                    config.assume_role_session_name.clone(),
+                )
+                .await
+                .context("API Gateway V2クライアントの作成に失敗")?;
+
+                let apigw_scanner = AwsApiGatewayScanner::new(
+                    config,
+                    Arc::new(RealApiGatewayClient::new(apigw_client, apigwv2_client)),
+                );
+                let mut map = serde_json::Map::new();
+                apigw_scanner
+                    .scan_into(&mut map, &**cb, &completed, non_iam_total)
+                    .await?;
+                Ok(map)
+            }
+        };
+
+        let wafv2_future = {
+            let config = config.clone();
+            let cb = callback.clone();
+            let completed = completed.clone();
+            let sem = semaphore.clone();
+            async move {
+                let _permit = sem.acquire().await.expect("semaphore closed");
+                if !has_wafv2_targets {
+                    return Ok::<_, anyhow::Error>(serde_json::Map::new());
+                }
+                info!("WAFv2スキャンを開始");
+                let wafv2_client = AwsClientFactory::create_wafv2_client(
+                    config.profile.clone(),
+                    config.assume_role_arn.clone(),
+                    config.assume_role_session_name.clone(),
+                )
+                .await
+                .context("WAFv2クライアントの作成に失敗")?;
+
+                let wafv2_scanner =
+                    AwsWafV2Scanner::new(config, Arc::new(RealWafV2Client::new(wafv2_client)));
+                let mut map = serde_json::Map::new();
+                wafv2_scanner
+                    .scan_into(&mut map, &**cb, &completed, non_iam_total)
+                    .await?;
+                Ok(map)
+            }
+        };
+
         // 全グループを並列実行
-        let (s3_map, ec2_vpc_map, rds_map, lambda_map, dynamodb_map, elb_map, cw_sns_map) = tokio::try_join!(
+        let (
+            s3_map,
+            ec2_vpc_map,
+            rds_map,
+            lambda_map,
+            dynamodb_map,
+            elb_map,
+            cw_sns_map,
+            ecs_map,
+            sqs_map,
+            secretsmanager_map,
+            kms_map,
+            route53_map,
+            eventbridge_map,
+            eks_map,
+            cloudfront_map,
+            apigateway_map,
+            wafv2_map,
+        ) = tokio::try_join!(
             s3_future,
             ec2_vpc_future,
             rds_future,
@@ -511,6 +1002,16 @@ impl CloudProviderScanner for AwsProvider {
             dynamodb_future,
             elb_future,
             cw_sns_future,
+            ecs_future,
+            sqs_future,
+            secretsmanager_future,
+            kms_future,
+            route53_future,
+            eventbridge_future,
+            eks_future,
+            cloudfront_future,
+            apigateway_future,
+            wafv2_future,
         )?;
 
         // 各グループの結果をIAM結果にマージ
@@ -522,6 +1023,16 @@ impl CloudProviderScanner for AwsProvider {
             dynamodb_map,
             elb_map,
             cw_sns_map,
+            ecs_map,
+            sqs_map,
+            secretsmanager_map,
+            kms_map,
+            route53_map,
+            eventbridge_map,
+            eks_map,
+            cloudfront_map,
+            apigateway_map,
+            wafv2_map,
         ] {
             results.extend(map);
         }

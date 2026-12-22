@@ -268,6 +268,7 @@ mod tests {
             scan_targets,
             filters: HashMap::new(),
             include_tags: true,
+            multi_account: None,
         }
     }
 

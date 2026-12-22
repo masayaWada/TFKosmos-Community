@@ -1,0 +1,15 @@
+resource "aws_apigatewayv2_api" "{{ resource_name }}" {
+  name          = "{{ http_api.name }}"
+  protocol_type = "{{ http_api.protocol_type }}"
+{% if http_api.description %}
+  description   = "{{ http_api.description }}"
+{% endif %}
+{% if http_api.tags %}
+
+  tags = {
+{% for key in http_api.tags %}
+    "{{ key }}" = "{{ http_api.tags[key] }}"
+{% endfor %}
+  }
+{% endif %}
+}

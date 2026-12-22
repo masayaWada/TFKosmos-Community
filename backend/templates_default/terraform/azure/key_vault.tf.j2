@@ -1,0 +1,19 @@
+resource "azurerm_key_vault" "{{ resource_name }}" {
+  name                = "{{ vault.name }}"
+{% if vault.resource_group %}
+  resource_group_name = "{{ vault.resource_group }}"
+{% endif %}
+{% if vault.location %}
+  location            = "{{ vault.location }}"
+{% endif %}
+{% if vault.tenant_id %}
+  tenant_id           = "{{ vault.tenant_id }}"
+{% endif %}
+  sku_name            = "{{ vault.sku_name | default('standard') }}"
+{% if vault.soft_delete_enabled is defined %}
+  soft_delete_retention_days = 90
+{% endif %}
+{% if vault.purge_protection_enabled is defined %}
+  purge_protection_enabled   = {{ vault.purge_protection_enabled | lower }}
+{% endif %}
+}

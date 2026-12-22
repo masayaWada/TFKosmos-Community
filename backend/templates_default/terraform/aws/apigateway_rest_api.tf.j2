@@ -1,0 +1,26 @@
+resource "aws_api_gateway_rest_api" "{{ resource_name }}" {
+  name        = "{{ rest_api.name }}"
+{% if rest_api.description %}
+  description = "{{ rest_api.description }}"
+{% endif %}
+{% if rest_api.endpoint_configuration %}
+
+  endpoint_configuration {
+{% if rest_api.endpoint_configuration.types %}
+    types = [
+{% for type in rest_api.endpoint_configuration.types %}
+      "{{ type }}",
+{% endfor %}
+    ]
+{% endif %}
+  }
+{% endif %}
+{% if rest_api.tags %}
+
+  tags = {
+{% for key in rest_api.tags %}
+    "{{ key }}" = "{{ rest_api.tags[key] }}"
+{% endfor %}
+  }
+{% endif %}
+}

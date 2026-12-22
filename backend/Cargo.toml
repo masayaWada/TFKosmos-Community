@@ -1,6 +1,6 @@
 [package]
 name = "tfkosmos"
-version = "1.0.0"
+version = "2.1.0"
 edition = "2021"
 
 [features]
@@ -8,20 +8,21 @@ default = ["community"]
 
 # Edition features (hierarchical: enterprise ⊃ pro ⊃ community)
 community = ["full-aws", "full-azure"]
-pro = ["community", "multi-account", "modular-gen", "import-engine", "gui-server", "license-manager"]
-enterprise = ["pro", "compliance", "rbac", "audit-extended"]
+pro = ["community", "multi-account", "modular-gen", "import-engine", "gui-server", "license-manager", "dep:serde_yaml"]
+enterprise = ["pro", "compliance", "rbac", "audit-extended", "persistence", "dep:sqlx", "dep:jsonwebtoken", "dep:argon2", "dep:password-hash"]
 
 # Pro granular features
-multi-account = []
+multi-account = ["dep:aws-sdk-organizations"]
 modular-gen = []
 import-engine = []
 gui-server = []
 license-manager = []
 
 # Enterprise granular features
-compliance = []
+compliance = ["dep:serde_yaml"]
 rbac = []
 audit-extended = []
+persistence = []
 
 # Cloud provider features
 full-aws = [
@@ -34,6 +35,17 @@ full-aws = [
     "dep:aws-sdk-elasticloadbalancingv2",
     "dep:aws-sdk-cloudwatch",
     "dep:aws-sdk-sns",
+    "dep:aws-sdk-ecs",
+    "dep:aws-sdk-eks",
+    "dep:aws-sdk-sqs",
+    "dep:aws-sdk-kms",
+    "dep:aws-sdk-secretsmanager",
+    "dep:aws-sdk-route53",
+    "dep:aws-sdk-eventbridge",
+    "dep:aws-sdk-cloudfront",
+    "dep:aws-sdk-apigateway",
+    "dep:aws-sdk-apigatewayv2",
+    "dep:aws-sdk-wafv2",
     "dep:aws-config",
     "dep:aws-sdk-sts",
 ]
@@ -44,12 +56,11 @@ full-azure = [
 
 [dependencies]
 # Web framework
-axum = { version = "0.7", features = ["macros", "multipart"] }
+axum = { version = "0.8", features = ["macros", "multipart"] }
 tokio = { version = "1", features = ["full"] }
-tower = { version = "0.4", features = ["util"] }
-tower-http = { version = "0.5", features = ["cors", "trace"] }
-tower_governor = "0.4"
-governor = "0.6"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+tower_governor = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
@@ -67,8 +78,20 @@ aws-sdk-dynamodb = { version = "1", optional = true }
 aws-sdk-elasticloadbalancingv2 = { version = "1", optional = true }
 aws-sdk-cloudwatch = { version = "1", optional = true }
 aws-sdk-sns = { version = "1", optional = true }
+aws-sdk-ecs = { version = "1", optional = true }
+aws-sdk-eks = { version = "1", optional = true }
+aws-sdk-sqs = { version = "1", optional = true }
+aws-sdk-kms = { version = "1", optional = true }
+aws-sdk-secretsmanager = { version = "1", optional = true }
+aws-sdk-route53 = { version = "1", optional = true }
+aws-sdk-eventbridge = { version = "1", optional = true }
+aws-sdk-cloudfront = { version = "1", optional = true }
+aws-sdk-apigateway = { version = "1", optional = true }
+aws-sdk-apigatewayv2 = { version = "1", optional = true }
+aws-sdk-wafv2 = { version = "1", optional = true }
 aws-config = { version = "1", optional = true }
 aws-sdk-sts = { version = "1", optional = true }
+aws-sdk-organizations = { version = "1", optional = true }
 
 # Azure SDK for Rust (optional, gated by full-azure feature)
 azure_identity = { version = "0.30", optional = true }
@@ -81,34 +104,49 @@ minijinja = "1.0"
 # Utilities
 anyhow = "1.0"
 thiserror = "1.0"
+regex = "1"
 uuid = { version = "1.23", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
-zip = "0.6"
+zip = "9"
 futures = "0.3"
 urlencoding = "2.1"
 tokio-stream = "0.1"
 
 # CLI
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 toml = "0.8"
+
+# YAML parsing (for compliance custom rules)
+serde_yaml = { version = "0.9", optional = true }
 
 # Async trait support
 async-trait = "0.1"
+
+# Database (Enterprise persistence)
+sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite"], optional = true }
+
+# Authentication (Enterprise)
+jsonwebtoken = { version = "12", features = ["aws_lc_rs"], optional = true }
+argon2 = { version = "0.5", optional = true }
+# argon2 のソルト生成（OsRng）に必要。以前は governor 0.6 経由で有効になっていた
+password-hash = { version = "0.5", features = ["getrandom"], optional = true }
 
 # License management
 sha2 = "0.10"
 dirs = "6"
 hostname = "0.4"
+which = "6"
+semver = { version = "1", features = ["serde"] }
 
 # OpenAPI documentation
-utoipa = { version = "5", features = ["axum_extras", "chrono", "uuid"] }
-utoipa-swagger-ui = { version = "8", features = ["axum"] }
+utoipa = { version = "6", features = ["axum_extras", "chrono", "uuid"] }
+utoipa-swagger-ui = { version = "10", features = ["axum"] }
 
 [dev-dependencies]
 tokio-test = "0.4"
 tempfile = "3.8"
 mockall = "0.13"
-axum-test = "16"
+axum-test = "21"
 criterion = { version = "0.5", features = ["html_reports"] }
 
 [[bench]]

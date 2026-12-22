@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! セキュリティヘッダーミドルウェア
 //!
 //! すべてのHTTPレスポンスにセキュリティ関連ヘッダーを付加する。
@@ -69,7 +70,7 @@ mod tests {
         let app = Router::new()
             .route("/test", get(|| async { "ok" }))
             .layer(middleware::from_fn(security_headers_middleware));
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let response = server.get("/test").await;
 

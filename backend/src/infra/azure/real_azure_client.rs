@@ -135,18 +135,15 @@ impl AzureClientOps for RealAzureClient {
 
         let (sub_id, role_id) = if role_definition_id.starts_with("/subscriptions/") {
             // フルパスの場合
-            if let Some(role_id_start) = role_definition_id.rfind('/') {
-                let role_id = &role_definition_id[role_id_start + 1..];
-                let sub_id_start =
-                    role_definition_id.find("/subscriptions/").unwrap() + "/subscriptions/".len();
-                let sub_id_end = role_definition_id[sub_id_start..]
-                    .find('/')
-                    .unwrap_or(role_definition_id.len() - sub_id_start);
-                let sub_id = &role_definition_id[sub_id_start..sub_id_start + sub_id_end];
-                (Some(sub_id.to_string()), role_id.to_string())
-            } else {
-                return None;
-            }
+            let role_id_start = role_definition_id.rfind('/')?;
+            let role_id = &role_definition_id[role_id_start + 1..];
+            let sub_id_start =
+                role_definition_id.find("/subscriptions/").unwrap() + "/subscriptions/".len();
+            let sub_id_end = role_definition_id[sub_id_start..]
+                .find('/')
+                .unwrap_or(role_definition_id.len() - sub_id_start);
+            let sub_id = &role_definition_id[sub_id_start..sub_id_start + sub_id_end];
+            (Some(sub_id.to_string()), role_id.to_string())
         } else {
             // roleIdのみの場合
             (subscription_id, role_definition_id.to_string())

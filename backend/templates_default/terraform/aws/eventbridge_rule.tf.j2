@@ -1,0 +1,26 @@
+resource "aws_cloudwatch_event_rule" "{{ resource_name }}" {
+  name        = "{{ rule.name }}"
+{% if rule.event_bus_name and rule.event_bus_name != "default" %}
+  event_bus_name = "{{ rule.event_bus_name }}"
+{% endif %}
+{% if rule.description %}
+  description = "{{ rule.description }}"
+{% endif %}
+{% if rule.schedule_expression %}
+  schedule_expression = "{{ rule.schedule_expression }}"
+{% endif %}
+{% if rule.event_pattern %}
+  event_pattern = "{{ rule.event_pattern }}"
+{% endif %}
+{% if rule.state %}
+  state = "{{ rule.state }}"
+{% endif %}
+{% if rule.tags %}
+
+  tags = {
+{% for key in rule.tags %}
+    "{{ key }}" = "{{ rule.tags[key] }}"
+{% endfor %}
+  }
+{% endif %}
+}

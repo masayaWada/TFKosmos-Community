@@ -1,0 +1,30 @@
+resource "aws_sqs_queue" "{{ resource_name }}" {
+  name = "{{ queue.queue_name }}"
+{% if queue.fifo_queue %}
+  fifo_queue = true
+{% endif %}
+{% if queue.visibility_timeout %}
+  visibility_timeout_seconds = {{ queue.visibility_timeout }}
+{% endif %}
+{% if queue.message_retention_period %}
+  message_retention_seconds = {{ queue.message_retention_period }}
+{% endif %}
+{% if queue.kms_master_key_id %}
+  kms_master_key_id = "{{ queue.kms_master_key_id }}"
+{% endif %}
+{% if queue.dead_letter_target_arn %}
+
+  redrive_policy = jsonencode({
+    deadLetterTargetArn = "{{ queue.dead_letter_target_arn }}"
+    maxReceiveCount     = 5
+  })
+{% endif %}
+{% if queue.tags %}
+
+  tags = {
+{% for key in queue.tags %}
+    "{{ key }}" = "{{ queue.tags[key] }}"
+{% endfor %}
+  }
+{% endif %}
+}

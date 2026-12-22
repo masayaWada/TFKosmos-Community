@@ -26,8 +26,6 @@ mod cli;
 mod config;
 mod domain;
 mod infra;
-#[cfg(feature = "license-manager")]
-mod license;
 mod models;
 mod services;
 
@@ -49,6 +47,8 @@ use services::connection_service::{ConnectionService, RealCloudConnectionTester}
 use services::drift_service::DriftService;
 #[cfg(feature = "gui-server")]
 use services::generation_service::GenerationService;
+#[cfg(feature = "gui-server")]
+use services::global_config_service::GlobalConfigService;
 #[cfg(feature = "gui-server")]
 use services::resource_service::ResourceService;
 #[cfg(feature = "gui-server")]
@@ -130,6 +130,15 @@ async fn main() {
     // Parse CLI arguments
     let cli_args = cli::Cli::parse();
 
+    // CLI フラグで Terraform バイナリが指定されていれば環境変数に反映する。
+    // これによりサーバー / CLI どちらのモードでも同じ仕組みで設定が伝播する。
+    if let Some(binary) = cli_args.terraform_binary.as_deref() {
+        std::env::set_var(
+            crate::infra::terraform::cli_config::ENV_TERRAFORM_BINARY,
+            binary,
+        );
+    }
+
     // Dispatch CLI subcommands (non-server modes)
     match cli_args.command {
         Some(cli::Commands::Scan { config, output }) => {
@@ -198,11 +207,7 @@ async fn main() {
         run_server().await;
     }
 
-    #[cfg(not(feature = "gui-server"))]
-    {
-        // Community ビルドでは到達しないが、コンパイラ向けの安全ガード
-        unreachable!("Community Edition does not support server mode");
-    }
+    // Note: in Community builds the None arm above calls process::exit, so we never reach here.
 }
 
 /// APIサーバーを起動（gui-server フィーチャー有効時のみコンパイル）
@@ -236,17 +241,108 @@ async fn run_server() {
             .expect("Failed to build rate limiter config"),
     );
 
+    // Enterprise: SQLite データベース初期化
+    #[cfg(feature = "persistence")]
+    let db_pool = {
+        let pool = crate::infra::persistence::database::init_pool(None)
+            .await
+            .expect("SQLiteデータベースの初期化に失敗");
+        crate::infra::persistence::database::run_migrations(&pool)
+            .await
+            .expect("データベースマイグレーションに失敗");
+        Some(pool)
+    };
+
     // Instantiate services with dependency injection
     let connection_service = Arc::new(ConnectionService::new(Arc::new(RealCloudConnectionTester)));
-    let scan_service = Arc::new(ScanService::new(Arc::new(RealScannerFactory::new())));
+
+    // グローバル設定（Terraform バイナリ等）をロード
+    let global_config_service = match GlobalConfigService::with_default_path() {
+        Ok(svc) => {
+            if let Err(e) = svc.load().await {
+                tracing::warn!(error = %e, "グローバル設定の読み込みに失敗。デフォルト設定を使用します");
+            }
+            Arc::new(svc)
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "グローバル設定サービスの初期化に失敗。一時設定を使用します");
+            Arc::new(GlobalConfigService::with_path(
+                std::env::temp_dir().join("tfkosmos-config.json"),
+            ))
+        }
+    };
+
+    // 環境変数 / グローバル設定からTerraformCliConfigを構築
+    // 優先度: 環境変数 > グローバル設定 > 自動検出 > デフォルト
+    let terraform_cli_config = if let Some(env_cfg) =
+        crate::infra::terraform::cli_config::TerraformCliConfig::from_env()
+    {
+        env_cfg
+    } else {
+        let stored = global_config_service.terraform_cli_config().await;
+        if stored.binary_name == crate::infra::terraform::cli_config::DEFAULT_BINARY
+            && stored.binary_path.is_none()
+        {
+            // 永続化が無い場合のみ自動検出
+            crate::infra::terraform::cli_config::TerraformCliConfig::auto_detect()
+        } else {
+            stored
+        }
+    };
+    let terraform_cli_config = Arc::new(terraform_cli_config);
+    let terraform_cli = Arc::new(crate::infra::terraform::cli::TerraformCli::new(
+        terraform_cli_config.clone(),
+    ));
+    tracing::info!(
+        binary = %terraform_cli_config.resolve_command(),
+        "Terraform CLI 設定を確定しました"
+    );
+
+    // ScanService: Enterprise版ではSQLiteリポジトリを注入
+    let scan_service = {
+        let svc = ScanService::new(Arc::new(RealScannerFactory::new()));
+        #[cfg(feature = "persistence")]
+        let svc = {
+            use crate::infra::persistence::repositories::scan_repository::SqliteScanRepository;
+            svc.with_repository(Arc::new(SqliteScanRepository::new(
+                db_pool.clone().unwrap(),
+            )))
+        };
+        Arc::new(svc)
+    };
+
     let resource_service = Arc::new(ResourceService::new(scan_service.clone()));
-    let generation_service = Arc::new(GenerationService::new(scan_service.clone()));
-    let drift_service = Arc::new(DriftService::new(scan_service.clone()));
+
+    // GenerationService: Enterprise版ではSQLiteリポジトリを注入
+    let generation_service = {
+        let svc =
+            GenerationService::new(scan_service.clone()).with_terraform_cli(terraform_cli.clone());
+        #[cfg(feature = "persistence")]
+        let svc = {
+            use crate::infra::persistence::repositories::generation_repository::SqliteGenerationRepository;
+            svc.with_repository(Arc::new(SqliteGenerationRepository::new(
+                db_pool.clone().unwrap(),
+            )))
+        };
+        Arc::new(svc)
+    };
+
+    // DriftService: Enterprise版ではSQLiteリポジトリを注入
+    let drift_service = {
+        let svc = DriftService::new(scan_service.clone());
+        #[cfg(feature = "persistence")]
+        let svc = {
+            use crate::infra::persistence::repositories::drift_repository::SqliteDriftRepository;
+            svc.with_repository(Arc::new(SqliteDriftRepository::new(
+                db_pool.clone().unwrap(),
+            )))
+        };
+        Arc::new(svc)
+    };
 
     // Build scan router with rate limiting
-    let scan_router = routes::scan::router(scan_service.clone()).layer(GovernorLayer {
-        config: governor_conf,
-    });
+    let scan_router =
+        routes::scan::router(scan_service.clone()).layer(GovernorLayer::new(governor_conf));
 
     // Determine base directory for template service (directory of the binary / current dir)
     let base_dir = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
@@ -256,9 +352,19 @@ async fn run_server() {
     let config_dir = base_dir.join("configs");
     let config_management_service = Arc::new(ConfigManagementService::new(config_dir));
 
-    // Audit service
+    // AuditService: Enterprise版ではSQLiteリポジトリを注入
     let audit_log_dir = base_dir.join("audit-logs");
-    let audit_service = Arc::new(AuditService::new(audit_log_dir));
+    let audit_service = {
+        let svc = AuditService::new(audit_log_dir);
+        #[cfg(feature = "persistence")]
+        let svc = {
+            use crate::infra::persistence::repositories::audit_repository::SqliteAuditRepository;
+            svc.with_repository(Arc::new(SqliteAuditRepository::new(
+                db_pool.clone().unwrap(),
+            )))
+        };
+        Arc::new(svc)
+    };
 
     // Build application with routes
     let mut app = Router::new()
@@ -287,7 +393,8 @@ async fn run_server() {
         )
         .nest(
             "/api/config",
-            routes::config::router(config_management_service),
+            routes::config::router(config_management_service)
+                .merge(routes::config::global_router(global_config_service.clone())),
         )
         .nest("/api/drift", routes::drift::router(drift_service))
         .nest("/api/audit", routes::audit::router(audit_service.clone()));
@@ -300,17 +407,62 @@ async fn run_server() {
     // Pro edition routes
     #[cfg(feature = "multi-account")]
     {
-        app = app.nest("/api/scan/multi-account", routes::multi_account::router());
+        use services::multi_account_service::MultiAccountService;
+        let multi_account_service = Arc::new(MultiAccountService::new(
+            Arc::new(crate::license::checker::CompileTimeChecker),
+            Arc::new(RealScannerFactory::new()),
+        ));
+        app = app.nest(
+            "/api/scan/multi-account",
+            routes::multi_account::router(multi_account_service),
+        );
     }
     #[cfg(feature = "import-engine")]
     {
-        app = app.nest("/api/import", routes::import_exec::router());
+        use crate::infra::terraform::executor::RealTerraformExecutor;
+        use services::import_engine::ImportEngineService;
+        let import_engine_service = Arc::new(ImportEngineService::new(
+            Arc::new(RealTerraformExecutor::with_config(
+                terraform_cli_config.clone(),
+            )),
+            generation_service.clone(),
+        ));
+        app = app.nest(
+            "/api/import",
+            routes::import_exec::router(import_engine_service),
+        );
+    }
+
+    #[cfg(feature = "modular-gen")]
+    {
+        use services::modular_gen_service::ModularGenService;
+        let modular_state = Arc::new(routes::modular_gen::ModularGenState {
+            modular_service: Arc::new(ModularGenService::new()),
+            scan_service: scan_service.clone(),
+        });
+        app = app.nest("/api/modular", routes::modular_gen::router(modular_state));
     }
 
     // Enterprise edition routes
+    #[cfg(feature = "persistence")]
+    {
+        use crate::auth::user_repository::SqliteUserRepository;
+        let user_repo: Arc<dyn crate::auth::user_repository::UserRepository> =
+            Arc::new(SqliteUserRepository::new(db_pool.clone().unwrap()));
+        app = app.nest("/api/auth", routes::auth::router(user_repo));
+
+        use services::sharing_service::SharingService;
+        let sharing_service = Arc::new(SharingService::new(db_pool.clone().unwrap()));
+        app = app.nest("/api/sharing", routes::sharing::router(sharing_service));
+    }
     #[cfg(feature = "compliance")]
     {
-        app = app.nest("/api/compliance", routes::compliance::router());
+        use services::compliance_service::ComplianceService;
+        let compliance_service = Arc::new(ComplianceService::new(scan_service.clone()));
+        app = app.nest(
+            "/api/compliance",
+            routes::compliance::router(compliance_service),
+        );
     }
 
     let mut app = app

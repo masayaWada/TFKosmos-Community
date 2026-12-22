@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -7,8 +8,13 @@ use utoipa::ToSchema;
 pub struct DriftDetectionRequest {
     /// 比較対象のスキャン ID
     pub scan_id: String,
-    /// Terraform state ファイルの JSON 文字列
+    /// Terraform state ファイルの JSON 文字列（ファイルアップロード時）
+    #[serde(default)]
     pub state_content: String,
+    /// リモート State 取得元の設定（リモート取得時）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>)]
+    pub state_backend: Option<serde_json::Value>,
 }
 
 /// ドリフト検出レスポンス

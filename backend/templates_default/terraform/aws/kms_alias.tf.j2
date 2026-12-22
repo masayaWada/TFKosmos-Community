@@ -1,0 +1,6 @@
+resource "aws_kms_alias" "{{ resource_name }}" {
+  name          = "{{ alias.alias_name }}"
+{% if alias.target_key_id %}
+  target_key_id = "{{ alias.target_key_id }}"
+{% endif %}
+}
