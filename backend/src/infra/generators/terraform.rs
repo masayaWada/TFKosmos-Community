@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -30,11 +31,15 @@ impl TerraformGenerator {
 
         // Define resource templates based on provider
         let templates = Self::get_templates_for_provider(provider);
-        tracing::debug!(
-            count = templates.len(),
-            provider = %provider,
-            "Found templates for provider"
-        );
+        if templates.is_empty() {
+            tracing::error!(provider = %provider, "No templates found for provider - generation will produce no files");
+        } else {
+            tracing::info!(
+                count = templates.len(),
+                provider = %provider,
+                "Found templates for provider"
+            );
+        }
 
         let mut generated_files = Vec::new();
 
@@ -251,6 +256,20 @@ impl TerraformGenerator {
             }
         }
 
+        // Process plugin-defined resources (Pro+ only)
+        #[cfg(feature = "gui-server")]
+        {
+            let plugin_files = Self::generate_plugin_resources(
+                scan_data,
+                config,
+                selected_resources,
+                output_path,
+                provider,
+            )
+            .await?;
+            generated_files.extend(plugin_files);
+        }
+
         // Generate README if requested
         if config.generate_readme {
             tracing::debug!("Generating README");
@@ -261,8 +280,25 @@ impl TerraformGenerator {
             generated_files.push(readme_path);
         }
 
+        // Generate security recommendations (Enterprise only)
+        #[cfg(feature = "compliance")]
+        {
+            let recommendations_file =
+                Self::generate_security_recommendations(scan_data, output_path)?;
+            if let Some(file) = recommendations_file {
+                tracing::info!(file = %file, "Generated security recommendations");
+                generated_files.push(file);
+            }
+        }
+
         tracing::info!(count = generated_files.len(), "Generation complete");
         if generated_files.is_empty() {
+            tracing::error!(
+                provider = %provider,
+                scan_data_keys = ?scan_data.as_object().map(|o| o.keys().collect::<Vec<_>>()),
+                selected_resources_keys = ?selected_resources.keys().collect::<Vec<_>>(),
+                "No files were generated - check scan data contents and selected resources"
+            );
             return Err(anyhow::anyhow!(
                 "No files were generated. This may be because:\n\
                 1. No resources were found in the scan data\n\
@@ -325,11 +361,16 @@ impl TerraformGenerator {
         let file_path = output_path.join(&file_name);
 
         tracing::debug!(file_path = ?file_path, bytes = content.len(), "Writing file");
-        fs::write(&file_path, content)
+        fs::write(&file_path, &content)
+            .map_err(|e| {
+                tracing::error!(file_path = ?file_path, bytes = content.len(), error = %e, "Failed to write generated file");
+                e
+            })
             .with_context(|| format!("Failed to write file: {:?}", file_path))?;
 
         // Verify file was written
         if !file_path.exists() {
+            tracing::error!(file_path = ?file_path, "File was not created after successful write call");
             return Err(anyhow::anyhow!("File was not created: {:?}", file_path));
         }
         let metadata = fs::metadata(&file_path)?;
@@ -357,7 +398,17 @@ impl TerraformGenerator {
         let mut files = Vec::new();
 
         for resource in resources {
-            let rendered = Self::render_resource(resource, template_info, config).await?;
+            let rendered = Self::render_resource(resource, template_info, config)
+                .await
+                .map_err(|e| {
+                    tracing::error!(
+                        resource_type = %template_info.resource_type,
+                        resource = ?resource,
+                        error = %e,
+                        "Failed to render resource in by_resource_name mode"
+                    );
+                    e
+                })?;
 
             // Get resource name for file name
             let resource_name = Self::get_resource_name(resource, template_info.resource_type)?;
@@ -391,7 +442,7 @@ impl TerraformGenerator {
         let mut context = serde_json::Map::new();
         context.insert(
             "resource_name".to_string(),
-            Value::String(terraform_resource_name),
+            Value::String(terraform_resource_name.clone()),
         );
 
         // Add resource data using the context keys expected by each Jinja2 template
@@ -480,6 +531,60 @@ impl TerraformGenerator {
             "db_parameter_groups" => {
                 context.insert("pg".to_string(), resource.clone());
             }
+            "ecs_clusters" => {
+                context.insert("cluster".to_string(), resource.clone());
+            }
+            "ecs_services" => {
+                context.insert("service".to_string(), resource.clone());
+            }
+            "ecs_task_definitions" => {
+                context.insert("task_def".to_string(), resource.clone());
+            }
+            "eks_clusters" => {
+                context.insert("cluster".to_string(), resource.clone());
+            }
+            "eks_node_groups" => {
+                context.insert("node_group".to_string(), resource.clone());
+            }
+            "secrets" => {
+                context.insert("secret".to_string(), resource.clone());
+            }
+            "sqs_queues" => {
+                context.insert("queue".to_string(), resource.clone());
+            }
+            "kms_keys" => {
+                context.insert("key".to_string(), resource.clone());
+            }
+            "kms_aliases" => {
+                context.insert("alias".to_string(), resource.clone());
+            }
+            "hosted_zones" => {
+                context.insert("zone".to_string(), resource.clone());
+            }
+            "route53_records" => {
+                context.insert("record".to_string(), resource.clone());
+            }
+            "eventbridge_rules" => {
+                context.insert("rule".to_string(), resource.clone());
+            }
+            "eventbridge_targets" => {
+                context.insert("target".to_string(), resource.clone());
+            }
+            "cloudfront_distributions" => {
+                context.insert("distribution".to_string(), resource.clone());
+            }
+            "rest_apis" => {
+                context.insert("rest_api".to_string(), resource.clone());
+            }
+            "http_apis" => {
+                context.insert("http_api".to_string(), resource.clone());
+            }
+            "waf_web_acls" => {
+                context.insert("web_acl".to_string(), resource.clone());
+            }
+            "waf_rule_groups" => {
+                context.insert("rule_group".to_string(), resource.clone());
+            }
             "role_definitions" => {
                 context.insert("role_definition".to_string(), resource.clone());
             }
@@ -501,6 +606,33 @@ impl TerraformGenerator {
             "sql_databases" => {
                 context.insert("db".to_string(), resource.clone());
             }
+            "app_services" => {
+                context.insert("app".to_string(), resource.clone());
+            }
+            "function_apps" => {
+                context.insert("func".to_string(), resource.clone());
+            }
+            "aks_clusters" => {
+                context.insert("cluster".to_string(), resource.clone());
+            }
+            "cosmosdb_accounts" => {
+                context.insert("account".to_string(), resource.clone());
+            }
+            "cosmosdb_databases" => {
+                context.insert("database".to_string(), resource.clone());
+            }
+            "key_vaults" => {
+                context.insert("vault".to_string(), resource.clone());
+            }
+            "frontdoor_profiles" => {
+                context.insert("profile".to_string(), resource.clone());
+            }
+            "application_gateways" => {
+                context.insert("appgw".to_string(), resource.clone());
+            }
+            "eventhub_namespaces" => {
+                context.insert("namespace".to_string(), resource.clone());
+            }
             _ => {
                 context.insert("resource".to_string(), resource.clone());
             }
@@ -509,12 +641,32 @@ impl TerraformGenerator {
         let context_value = Value::Object(context);
 
         // Render template
-        tracing::debug!(template_path = %template_info.template_path, "Rendering template");
+        tracing::debug!(
+            template_path = %template_info.template_path,
+            resource_type = %template_info.resource_type,
+            resource_name = %terraform_resource_name,
+            "Rendering template"
+        );
         let rendered =
             TemplateManager::render_template(template_info.template_path, &context_value)
                 .await
+                .map_err(|e| {
+                    tracing::error!(
+                        template_path = %template_info.template_path,
+                        resource_type = %template_info.resource_type,
+                        resource_name = %terraform_resource_name,
+                        error = %e,
+                        "Template rendering failed"
+                    );
+                    e
+                })
                 .with_context(|| {
-                    format!("Failed to render template: {}", template_info.template_path)
+                    format!(
+                        "Failed to render template '{}' for resource '{}' (type: {})",
+                        template_info.template_path,
+                        terraform_resource_name,
+                        template_info.resource_type
+                    )
                 })?;
         tracing::debug!(bytes = rendered.len(), "Template rendered successfully");
         Ok(rendered)
@@ -578,6 +730,78 @@ impl TerraformGenerator {
                 .ok_or_else(|| anyhow::anyhow!("Missing db_subnet_group_name"))?),
             "db_parameter_groups" => Ok(str_field(resource, "db_parameter_group_name")
                 .ok_or_else(|| anyhow::anyhow!("Missing db_parameter_group_name"))?),
+            "ecs_clusters" => Ok(str_field(resource, "cluster_name")
+                .ok_or_else(|| anyhow::anyhow!("Missing cluster_name"))?),
+            "ecs_services" => Ok(str_field(resource, "service_name")
+                .ok_or_else(|| anyhow::anyhow!("Missing service_name"))?),
+            "ecs_task_definitions" => {
+                Ok(str_field(resource, "family")
+                    .ok_or_else(|| anyhow::anyhow!("Missing family"))?)
+            }
+            "eks_clusters" => Ok(str_field(resource, "name")
+                .ok_or_else(|| anyhow::anyhow!("Missing name for EKS cluster"))?),
+            "eks_node_groups" => Ok(str_field(resource, "node_group_name")
+                .ok_or_else(|| anyhow::anyhow!("Missing node_group_name"))?),
+            "secrets" => Ok(str_field(resource, "name")
+                .ok_or_else(|| anyhow::anyhow!("Missing name for secret"))?),
+            "sqs_queues" => Ok(str_field(resource, "queue_name")
+                .ok_or_else(|| anyhow::anyhow!("Missing queue_name"))?),
+            "kms_keys" => {
+                Ok(str_field(resource, "key_id")
+                    .ok_or_else(|| anyhow::anyhow!("Missing key_id"))?)
+            }
+            "kms_aliases" => Ok(str_field(resource, "alias_name")
+                .ok_or_else(|| anyhow::anyhow!("Missing alias_name"))?),
+            "hosted_zones" => {
+                Ok(str_field(resource, "zone_id")
+                    .ok_or_else(|| anyhow::anyhow!("Missing zone_id"))?)
+            }
+            "route53_records" => Ok(str_field(resource, "name")
+                .ok_or_else(|| anyhow::anyhow!("Missing name for Route53 record"))?),
+            "eventbridge_rules" => Ok(str_field(resource, "name")
+                .ok_or_else(|| anyhow::anyhow!("Missing name for EventBridge rule"))?),
+            "eventbridge_targets" => {
+                let rule_name = str_field(resource, "rule_name")
+                    .ok_or_else(|| anyhow::anyhow!("Missing rule_name for EventBridge target"))?;
+                let target_id = str_field(resource, "target_id")
+                    .ok_or_else(|| anyhow::anyhow!("Missing target_id for EventBridge target"))?;
+                Ok(format!("{rule_name}_{target_id}"))
+            }
+            "cloudfront_distributions" => Ok(str_field(resource, "id")
+                .ok_or_else(|| anyhow::anyhow!("Missing id for CloudFront distribution"))?),
+            "rest_apis" => {
+                if let Some(name) = str_field(resource, "name") {
+                    Ok(name)
+                } else {
+                    Ok(str_field(resource, "id")
+                        .ok_or_else(|| anyhow::anyhow!("Missing id or name for REST API"))?)
+                }
+            }
+            "http_apis" => {
+                if let Some(name) = str_field(resource, "name") {
+                    Ok(name)
+                } else {
+                    Ok(str_field(resource, "api_id")
+                        .ok_or_else(|| anyhow::anyhow!("Missing api_id or name for HTTP API"))?)
+                }
+            }
+            "waf_web_acls" => {
+                if let Some(name) = str_field(resource, "name") {
+                    Ok(name)
+                } else {
+                    Ok(str_field(resource, "id")
+                        .ok_or_else(|| anyhow::anyhow!("Missing id or name for WAFv2 Web ACL"))?)
+                }
+            }
+            "waf_rule_groups" => {
+                if let Some(name) = str_field(resource, "name") {
+                    Ok(name)
+                } else {
+                    Ok(str_field(resource, "id").ok_or_else(|| {
+                        anyhow::anyhow!("Missing id or name for WAFv2 Rule Group")
+                    })?)
+                }
+            }
             "role_definitions" => {
                 if let Some(n) = str_field(resource, "role_name") {
                     Ok(n)
@@ -611,13 +835,30 @@ impl TerraformGenerator {
             "virtual_machines"
             | "virtual_networks"
             | "network_security_groups"
-            | "storage_accounts" => {
+            | "storage_accounts"
+            | "app_services"
+            | "function_apps"
+            | "aks_clusters"
+            | "cosmosdb_accounts"
+            | "key_vaults"
+            | "frontdoor_profiles"
+            | "application_gateways"
+            | "eventhub_namespaces" => {
                 if let Some(n) = str_field(resource, "name") {
                     Ok(n)
                 } else if let Some(id) = str_field(resource, "id") {
                     Ok(last_path_segment(&id))
                 } else {
                     Err(anyhow::anyhow!("Missing name or id"))
+                }
+            }
+            "cosmosdb_databases" => {
+                let db_name = str_field(resource, "name")
+                    .ok_or_else(|| anyhow::anyhow!("Missing name for Cosmos DB database"))?;
+                if let Some(account) = str_field(resource, "account_name") {
+                    Ok(format!("{account}_{db_name}"))
+                } else {
+                    Ok(db_name)
                 }
             }
             "sql_databases" => {
@@ -641,14 +882,147 @@ impl TerraformGenerator {
         }
     }
 
+    /// Process plugin-defined resource types and generate Terraform files for them.
+    #[cfg(feature = "gui-server")]
+    async fn generate_plugin_resources(
+        scan_data: &Value,
+        config: &GenerationConfig,
+        selected_resources: &HashMap<String, Vec<Value>>,
+        output_path: &Path,
+        provider: &str,
+    ) -> Result<Vec<String>> {
+        use crate::infra::plugins::loader::PluginLoader;
+
+        let plugins = PluginLoader::load_all();
+        let mut generated_files = Vec::new();
+
+        for plugin in &plugins {
+            if plugin.definition.provider != provider {
+                continue;
+            }
+
+            for resource_def in &plugin.definition.resources {
+                let resource_type = &resource_def.scan_target;
+
+                // Get resources from scan data
+                let resources = scan_data
+                    .get(resource_type.as_str())
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+
+                if resources.is_empty() {
+                    continue;
+                }
+
+                // Filter by selected resources if provided
+                let resources_to_process = if selected_resources.is_empty() {
+                    resources
+                } else if let Some(selected) = selected_resources.get(resource_type.as_str()) {
+                    if selected.is_empty() {
+                        continue;
+                    }
+                    selected.clone()
+                } else {
+                    resources
+                };
+
+                // Load the plugin template from the plugin's base directory
+                let template_path = plugin.base_dir.join(&resource_def.template_file);
+                let template_content =
+                    std::fs::read_to_string(&template_path).with_context(|| {
+                        format!("Failed to read plugin template: {:?}", template_path)
+                    })?;
+
+                let mut content = String::new();
+
+                for resource in &resources_to_process {
+                    // Get resource name
+                    let resource_name = resource
+                        .get(&resource_def.name_field)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("unnamed")
+                        .to_string();
+                    let terraform_name = NamingGenerator::apply_naming_convention(
+                        &resource_name,
+                        &config.naming_convention,
+                    );
+
+                    // Build template context
+                    let mut context = serde_json::Map::new();
+                    context.insert("resource_name".to_string(), Value::String(terraform_name));
+                    context.insert(resource_def.context_key.clone(), resource.clone());
+
+                    let context_value = Value::Object(context);
+
+                    // Render with minijinja
+                    let mut env = minijinja::Environment::new();
+                    env.set_trim_blocks(true);
+                    env.set_lstrip_blocks(true);
+                    env.add_template("plugin_template", &template_content)
+                        .with_context(|| {
+                            format!(
+                                "Failed to parse plugin template for '{}'",
+                                resource_def.scan_target
+                            )
+                        })?;
+                    let tmpl = env.get_template("plugin_template")?;
+                    let rendered = tmpl
+                        .render(minijinja::value::Value::from_serialize(&context_value))
+                        .with_context(|| {
+                            format!(
+                                "Failed to render plugin template for '{}'",
+                                resource_def.scan_target
+                            )
+                        })?;
+
+                    content.push_str(&rendered);
+                    content.push_str("\n\n");
+                }
+
+                if !content.is_empty() {
+                    let file_name = format!("{}.tf", resource_type);
+                    let file_path = output_path.join(&file_name);
+                    fs::write(&file_path, content).with_context(|| {
+                        format!("Failed to write plugin-generated file: {:?}", file_path)
+                    })?;
+
+                    tracing::info!(
+                        plugin = %plugin.definition.name,
+                        resource_type = %resource_type,
+                        file = %file_name,
+                        "Generated file from plugin"
+                    );
+                    generated_files.push(file_name);
+                }
+            }
+        }
+
+        Ok(generated_files)
+    }
+
     async fn generate_readme(
-        _config: &GenerationConfig,
+        config: &GenerationConfig,
         output_path: &Path,
         files: &[String],
     ) -> Result<String> {
+        let binary = if config.terraform_binary.is_empty() {
+            "terraform"
+        } else {
+            config.terraform_binary.as_str()
+        };
+        let product = if binary == "tofu" {
+            "OpenTofu"
+        } else {
+            "Terraform"
+        };
+
         let mut readme = String::new();
         readme.push_str("# Terraform Code Generation\n\n");
-        readme.push_str("This directory contains Terraform code generated by TFKosmos.\n\n");
+        readme.push_str(&format!(
+            "This directory contains {} code generated by TFKosmos.\n\n",
+            product
+        ));
         readme.push_str("## Generated Files\n\n");
 
         for file in files {
@@ -656,20 +1030,167 @@ impl TerraformGenerator {
         }
 
         readme.push_str("\n## Usage\n\n");
-        readme.push_str("1. Review the generated Terraform files\n");
-        readme.push_str("2. Run `terraform init` to initialize the Terraform working directory\n");
-        readme.push_str("3. Run `terraform plan` to review the changes\n");
-        readme.push_str("4. Run `terraform apply` to apply the changes\n\n");
+        readme.push_str(&format!("1. Review the generated {} files\n", product));
+        readme.push_str(&format!(
+            "2. Run `{} init` to initialize the working directory\n",
+            binary
+        ));
+        readme.push_str(&format!("3. Run `{} plan` to review the changes\n", binary));
+        readme.push_str(&format!(
+            "4. Run `{} apply` to apply the changes\n\n",
+            binary
+        ));
         readme.push_str("## Import Script\n\n");
-        readme.push_str(
-            "Use the generated import script to import existing resources into Terraform state.\n",
-        );
+        readme.push_str(&format!(
+            "Use the generated import script to import existing resources into {} state.\n",
+            product
+        ));
 
         let readme_path = output_path.join("README.md");
         fs::write(&readme_path, readme)
             .with_context(|| format!("Failed to write README: {:?}", readme_path))?;
 
         Ok("README.md".to_string())
+    }
+
+    /// スキャンデータに基づいてセキュリティ推奨設定を生成（Enterprise のみ）
+    #[cfg(feature = "compliance")]
+    fn generate_security_recommendations(
+        scan_data: &Value,
+        output_path: &Path,
+    ) -> Result<Option<String>> {
+        use crate::services::compliance_rules;
+
+        let rules = compliance_rules::all_builtin_rules();
+        let violations = compliance_rules::evaluate_rules(&rules, scan_data);
+
+        if violations.is_empty() {
+            return Ok(None);
+        }
+
+        let mut content = String::new();
+        content.push_str(Self::generated_by_header());
+        content.push('\n');
+        content.push_str(
+            "# =============================================================================\n",
+        );
+        content.push_str(
+            "# Security Recommendations - Auto-generated by TFKosmos Compliance Engine\n",
+        );
+        content.push_str(
+            "# =============================================================================\n",
+        );
+        content.push_str("#\n");
+        content.push_str(&format!(
+            "# {} violation(s) detected. Review and apply the recommendations below.\n",
+            violations.len()
+        ));
+        content.push_str("#\n\n");
+
+        // Group violations by category
+        let mut by_category: std::collections::BTreeMap<String, Vec<_>> =
+            std::collections::BTreeMap::new();
+        for v in &violations {
+            by_category
+                .entry(v.category.to_string().to_uppercase())
+                .or_default()
+                .push(v);
+        }
+
+        for (category, category_violations) in &by_category {
+            content.push_str(&format!(
+                "# --- {} ({} issue{}) ---\n",
+                category,
+                category_violations.len(),
+                if category_violations.len() > 1 {
+                    "s"
+                } else {
+                    ""
+                }
+            ));
+            content.push_str("#\n");
+
+            for v in category_violations {
+                content.push_str(&format!("# [{}] {}\n", v.severity, v.rule_name));
+                content.push_str(&format!(
+                    "#   Resource: {}\n",
+                    v.resource_name.as_deref().unwrap_or(&v.resource_id)
+                ));
+                content.push_str(&format!("#   Fix: {}\n", v.remediation));
+                content.push_str("#\n");
+            }
+            content.push('\n');
+        }
+
+        // Generate example remediation Terraform blocks
+        content.push_str(
+            "# =============================================================================\n",
+        );
+        content.push_str("# Example remediation configurations\n");
+        content.push_str(
+            "# =============================================================================\n\n",
+        );
+
+        // S3 Block Public Access recommendation
+        if by_category.contains_key("S3") {
+            content.push_str("# Recommended: Enable S3 Block Public Access for all buckets\n");
+            content.push_str("# resource \"aws_s3_bucket_public_access_block\" \"example\" {\n");
+            content.push_str("#   bucket = aws_s3_bucket.example.id\n");
+            content.push_str("#\n");
+            content.push_str("#   block_public_acls       = true\n");
+            content.push_str("#   block_public_policy     = true\n");
+            content.push_str("#   ignore_public_acls      = true\n");
+            content.push_str("#   restrict_public_buckets = true\n");
+            content.push_str("# }\n\n");
+
+            content.push_str("# Recommended: Enable default encryption for S3 buckets\n");
+            content.push_str(
+                "# resource \"aws_s3_bucket_server_side_encryption_configuration\" \"example\" {\n",
+            );
+            content.push_str("#   bucket = aws_s3_bucket.example.id\n");
+            content.push_str("#\n");
+            content.push_str("#   rule {\n");
+            content.push_str("#     apply_server_side_encryption_by_default {\n");
+            content.push_str("#       sse_algorithm = \"aws:kms\"\n");
+            content.push_str("#     }\n");
+            content.push_str("#   }\n");
+            content.push_str("# }\n\n");
+        }
+
+        // RDS encryption recommendation
+        if by_category.contains_key("RDS") {
+            content.push_str("# Recommended: Ensure RDS instances have encryption and backups\n");
+            content.push_str("# resource \"aws_db_instance\" \"example\" {\n");
+            content.push_str("#   # ...\n");
+            content.push_str("#   storage_encrypted        = true\n");
+            content.push_str("#   backup_retention_period   = 7\n");
+            content.push_str("#   publicly_accessible       = false\n");
+            content.push_str("# }\n\n");
+        }
+
+        // VPC security group recommendation
+        if by_category.contains_key("VPC") {
+            content
+                .push_str("# Recommended: Restrict security group ingress to specific IP ranges\n");
+            content.push_str("# resource \"aws_security_group_rule\" \"example\" {\n");
+            content.push_str("#   type              = \"ingress\"\n");
+            content.push_str("#   from_port         = 443\n");
+            content.push_str("#   to_port           = 443\n");
+            content.push_str("#   protocol          = \"tcp\"\n");
+            content.push_str(
+                "#   cidr_blocks       = [\"10.0.0.0/8\"]  # Replace with your IP range\n",
+            );
+            content.push_str("#   security_group_id = aws_security_group.example.id\n");
+            content.push_str("# }\n\n");
+        }
+
+        let file_name = "security_recommendations.tf";
+        let file_path = output_path.join(file_name);
+        fs::write(&file_path, content).with_context(|| {
+            format!("Failed to write security recommendations: {:?}", file_path)
+        })?;
+
+        Ok(Some(file_name.to_string()))
     }
 
     pub async fn generate_import_script(
@@ -815,6 +1336,22 @@ impl TerraformGenerator {
             return Ok(None);
         }
 
+        // 設定された binary 名（terraform / tofu）に置換
+        let import_commands: Vec<String> = if config.terraform_binary == "terraform" {
+            import_commands
+        } else {
+            import_commands
+                .into_iter()
+                .map(|cmd| {
+                    cmd.replacen(
+                        "terraform import ",
+                        &format!("{} import ", config.terraform_binary),
+                        1,
+                    )
+                })
+                .collect()
+        };
+
         // Generate import script
         let script_content = match config.import_script_format.as_str() {
             "sh" => Self::generate_sh_import_script(&import_commands),
@@ -853,6 +1390,135 @@ impl TerraformGenerator {
         }
 
         Ok(Some(script_name.to_string()))
+    }
+
+    /// Terraform 1.5+ の import ブロック��式で `.tf` ファイルを生成する
+    ///
+    /// ```hcl
+    /// import {
+    ///   to = aws_iam_user.admin
+    ///   id = "arn:aws:iam::123456789012:user/admin"
+    /// }
+    /// ```
+    pub async fn generate_import_blocks(
+        scan_data: &Value,
+        _config: &GenerationConfig,
+        selected_resources: &HashMap<String, Vec<Value>>,
+        output_path: &Path,
+    ) -> Result<Option<String>> {
+        let provider = scan_data
+            .get("provider")
+            .and_then(|v| v.as_str())
+            .unwrap_or("aws");
+
+        let mut import_blocks = Vec::new();
+
+        let templates = Self::get_templates_for_provider(provider);
+        for template_info in templates {
+            let resource_type = template_info.resource_type;
+            let resources = scan_data
+                .get(resource_type)
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+
+            if resources.is_empty() {
+                continue;
+            }
+
+            let resources_to_process = if selected_resources.is_empty() {
+                resources
+            } else if let Some(selected) = selected_resources.get(resource_type) {
+                if selected.is_empty() {
+                    continue;
+                }
+                // Same filtering logic as generate_import_script
+                let selected_ids: Vec<String> = selected
+                    .iter()
+                    .filter_map(|s| {
+                        if let Some(id_str) = s.as_str() {
+                            Some(id_str.to_string())
+                        } else if let Some(obj) = s.as_object() {
+                            obj.get("user_name")
+                                .or_else(|| obj.get("group_name"))
+                                .or_else(|| obj.get("role_name"))
+                                .or_else(|| obj.get("arn"))
+                                .or_else(|| obj.get("id"))
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+
+                resources
+                    .iter()
+                    .filter(|r| {
+                        let resource_id = match resource_type {
+                            "users" => r.get("user_name").and_then(|v| v.as_str()),
+                            "groups" => r.get("group_name").and_then(|v| v.as_str()),
+                            "roles" => r.get("role_name").and_then(|v| v.as_str()),
+                            "policies" => r
+                                .get("arn")
+                                .or_else(|| r.get("policy_name"))
+                                .and_then(|v| v.as_str()),
+                            _ => r
+                                .get("arn")
+                                .or_else(|| r.get("id"))
+                                .or_else(|| r.get("name"))
+                                .and_then(|v| v.as_str()),
+                        };
+                        resource_id
+                            .map(|id| selected_ids.contains(&id.to_string()))
+                            .unwrap_or(false)
+                    })
+                    .cloned()
+                    .collect()
+            } else {
+                resources
+            };
+
+            for resource in resources_to_process {
+                match Self::generate_import_command(&resource, resource_type, provider) {
+                    Ok(import_cmd) => {
+                        // "terraform import aws_iam_user.admin arn:..." → import block
+                        // ("tofu import ..." も同様にサポート)
+                        let stripped = import_cmd
+                            .strip_prefix("terraform import ")
+                            .or_else(|| import_cmd.strip_prefix("tofu import "))
+                            .unwrap_or(&import_cmd);
+                        let parts: Vec<&str> = stripped.splitn(2, ' ').collect();
+                        if parts.len() == 2 {
+                            import_blocks.push(format!(
+                                "import {{\n  to = {}\n  id = \"{}\"\n}}",
+                                parts[0], parts[1]
+                            ));
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "Failed to generate import block for resource");
+                    }
+                }
+            }
+        }
+
+        if import_blocks.is_empty() {
+            return Ok(None);
+        }
+
+        let content = format!(
+            "{}\n\n{}\n",
+            Self::generated_by_header(),
+            import_blocks.join("\n\n")
+        );
+
+        let file_name = "imports.tf";
+        let file_path = output_path.join(file_name);
+        fs::write(&file_path, &content)
+            .with_context(|| format!("Failed to write import blocks file: {:?}", file_path))?;
+
+        Ok(Some(file_name.to_string()))
     }
 
     fn generate_import_command(
@@ -965,7 +1631,7 @@ mod tests {
     #[test]
     fn test_get_templates_for_aws() {
         let templates = TerraformGenerator::get_templates_for_provider("aws");
-        assert_eq!(templates.len(), 28);
+        assert_eq!(templates.len(), 46);
 
         let template_types: Vec<&str> = templates.iter().map(|t| t.resource_type).collect();
         // IAM
@@ -1005,12 +1671,18 @@ mod tests {
         assert!(template_types.contains(&"cloudwatch_alarms"));
         assert!(template_types.contains(&"sns_topics"));
         assert!(template_types.contains(&"sns_subscriptions"));
+        // Route53
+        assert!(template_types.contains(&"hosted_zones"));
+        assert!(template_types.contains(&"route53_records"));
+        // EventBridge
+        assert!(template_types.contains(&"eventbridge_rules"));
+        assert!(template_types.contains(&"eventbridge_targets"));
     }
 
     #[test]
     fn test_get_templates_for_azure() {
         let templates = TerraformGenerator::get_templates_for_provider("azure");
-        assert_eq!(templates.len(), 9);
+        assert_eq!(templates.len(), 16);
 
         let template_types: Vec<&str> = templates.iter().map(|t| t.resource_type).collect();
         // IAM
@@ -1028,6 +1700,19 @@ mod tests {
         // App Service
         assert!(template_types.contains(&"app_services"));
         assert!(template_types.contains(&"function_apps"));
+        // AKS
+        assert!(template_types.contains(&"aks_clusters"));
+        // Cosmos DB
+        assert!(template_types.contains(&"cosmosdb_accounts"));
+        assert!(template_types.contains(&"cosmosdb_databases"));
+        // Key Vault
+        assert!(template_types.contains(&"key_vaults"));
+        // Front Door
+        assert!(template_types.contains(&"frontdoor_profiles"));
+        // Application Gateway
+        assert!(template_types.contains(&"application_gateways"));
+        // Event Hub
+        assert!(template_types.contains(&"eventhub_namespaces"));
     }
 
     #[test]
@@ -1296,6 +1981,11 @@ mod tests {
             import_script_format: "sh".to_string(),
             generate_readme: true,
             selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
         };
 
         let files = vec!["users.tf".to_string(), "groups.tf".to_string()];
@@ -1341,6 +2031,11 @@ mod tests {
             import_script_format: "sh".to_string(),
             generate_readme: true,
             selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
         };
 
         let selected_resources = HashMap::new();
@@ -1390,6 +2085,11 @@ mod tests {
             import_script_format: "ps1".to_string(),
             generate_readme: true,
             selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
         };
 
         let selected_resources = HashMap::new();
@@ -1433,6 +2133,11 @@ mod tests {
             import_script_format: "sh".to_string(),
             generate_readme: true,
             selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
         };
 
         let selected_resources = HashMap::new();
@@ -1483,6 +2188,11 @@ mod tests {
             import_script_format: "sh".to_string(),
             generate_readme: false,
             selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
         };
 
         // Only select user-included
@@ -1534,6 +2244,11 @@ mod tests {
             import_script_format: "sh".to_string(),
             generate_readme: false,
             selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
         };
 
         // Empty selection for "users" type → should skip generating users.tf
@@ -1585,6 +2300,11 @@ mod tests {
             import_script_format: "sh".to_string(),
             generate_readme: false,
             selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
         };
 
         let selected_resources = HashMap::new();
@@ -1632,6 +2352,11 @@ mod tests {
             import_script_format: "sh".to_string(),
             generate_readme: false,
             selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
         };
 
         let selected_resources = HashMap::new();
@@ -1676,6 +2401,11 @@ mod tests {
             import_script_format: "sh".to_string(),
             generate_readme: false,
             selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
         };
 
         let selected_resources = HashMap::new();
@@ -1722,6 +2452,11 @@ mod tests {
             import_script_format: "sh".to_string(),
             generate_readme: false,
             selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
         };
 
         let selected_resources = HashMap::new();
@@ -1772,6 +2507,11 @@ mod tests {
             import_script_format: "sh".to_string(),
             generate_readme: false,
             selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
         };
 
         let selected_resources = HashMap::new();
@@ -1823,6 +2563,11 @@ mod tests {
             import_script_format: "sh".to_string(),
             generate_readme: false,
             selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
         };
 
         let selected_resources = HashMap::new();
@@ -1876,6 +2621,11 @@ mod tests {
             import_script_format: "sh".to_string(),
             generate_readme: false,
             selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
         };
 
         let selected_resources = HashMap::new();
@@ -1936,6 +2686,11 @@ mod tests {
             import_script_format: "sh".to_string(),
             generate_readme: false,
             selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
         };
 
         let selected_resources = HashMap::new();
@@ -1991,6 +2746,11 @@ mod tests {
             import_script_format: "sh".to_string(),
             generate_readme: false,
             selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
         };
 
         // Only select user-a
@@ -2051,6 +2811,11 @@ mod tests {
             import_script_format: "unknown_format".to_string(),
             generate_readme: false,
             selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
         };
 
         let selected_resources = HashMap::new();
@@ -2115,6 +2880,11 @@ mod tests {
             import_script_format: "sh".to_string(),
             generate_readme: false,
             selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
         };
 
         let selected_resources = HashMap::new();
@@ -2138,5 +2908,858 @@ mod tests {
             content.contains("admin_password"),
             "Windows VM block must include admin_password"
         );
+    }
+
+    // ========================================
+    // generate() 新規AWSリソース型のテスト
+    // ========================================
+
+    #[tokio::test]
+    async fn test_generate_aws_ecs() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path().to_path_buf();
+
+        let scan_data = json!({
+            "provider": "aws",
+            "ecs_clusters": [
+                {
+                    "cluster_name": "test-cluster"
+                }
+            ]
+        });
+
+        let config = GenerationConfig {
+            output_path: output_path.to_str().unwrap().to_string(),
+            file_split_rule: "single".to_string(),
+            naming_convention: "snake_case".to_string(),
+            import_script_format: "sh".to_string(),
+            generate_readme: false,
+            selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
+        };
+
+        let selected_resources = HashMap::new();
+        let result =
+            TerraformGenerator::generate(&scan_data, &config, &selected_resources, &output_path)
+                .await;
+
+        assert!(result.is_ok(), "generate failed: {:?}", result.err());
+        let tf_path = output_path.join("ecs_clusters.tf");
+        assert!(tf_path.exists(), "ecs_clusters.tf should exist");
+        let content = std::fs::read_to_string(tf_path).unwrap();
+        assert!(
+            content.contains("aws_ecs_cluster"),
+            "Content should contain aws_ecs_cluster"
+        );
+        assert!(
+            content.contains("test-cluster"),
+            "Content should contain cluster name"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_generate_aws_eks() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path().to_path_buf();
+
+        let scan_data = json!({
+            "provider": "aws",
+            "eks_clusters": [
+                {
+                    "name": "test-cluster",
+                    "version": "1.28"
+                }
+            ]
+        });
+
+        let config = GenerationConfig {
+            output_path: output_path.to_str().unwrap().to_string(),
+            file_split_rule: "single".to_string(),
+            naming_convention: "snake_case".to_string(),
+            import_script_format: "sh".to_string(),
+            generate_readme: false,
+            selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
+        };
+
+        let selected_resources = HashMap::new();
+        let result =
+            TerraformGenerator::generate(&scan_data, &config, &selected_resources, &output_path)
+                .await;
+
+        assert!(result.is_ok(), "generate failed: {:?}", result.err());
+        let tf_path = output_path.join("eks_clusters.tf");
+        assert!(tf_path.exists(), "eks_clusters.tf should exist");
+        let content = std::fs::read_to_string(tf_path).unwrap();
+        assert!(
+            content.contains("aws_eks_cluster"),
+            "Content should contain aws_eks_cluster"
+        );
+        assert!(
+            content.contains("test-cluster"),
+            "Content should contain cluster name"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_generate_aws_route53() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path().to_path_buf();
+
+        let scan_data = json!({
+            "provider": "aws",
+            "hosted_zones": [
+                {
+                    "zone_id": "Z1234",
+                    "name": "example.com"
+                }
+            ]
+        });
+
+        let config = GenerationConfig {
+            output_path: output_path.to_str().unwrap().to_string(),
+            file_split_rule: "single".to_string(),
+            naming_convention: "snake_case".to_string(),
+            import_script_format: "sh".to_string(),
+            generate_readme: false,
+            selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
+        };
+
+        let selected_resources = HashMap::new();
+        let result =
+            TerraformGenerator::generate(&scan_data, &config, &selected_resources, &output_path)
+                .await;
+
+        assert!(result.is_ok(), "generate failed: {:?}", result.err());
+        let tf_path = output_path.join("hosted_zones.tf");
+        assert!(tf_path.exists(), "hosted_zones.tf should exist");
+        let content = std::fs::read_to_string(tf_path).unwrap();
+        assert!(
+            content.contains("aws_route53_zone"),
+            "Content should contain aws_route53_zone"
+        );
+        assert!(
+            content.contains("example.com"),
+            "Content should contain zone name"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_generate_aws_cloudfront() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path().to_path_buf();
+
+        let scan_data = json!({
+            "provider": "aws",
+            "cloudfront_distributions": [
+                {
+                    "id": "E1234",
+                    "domain_name": "d1234.cloudfront.net"
+                }
+            ]
+        });
+
+        let config = GenerationConfig {
+            output_path: output_path.to_str().unwrap().to_string(),
+            file_split_rule: "single".to_string(),
+            naming_convention: "snake_case".to_string(),
+            import_script_format: "sh".to_string(),
+            generate_readme: false,
+            selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
+        };
+
+        let selected_resources = HashMap::new();
+        let result =
+            TerraformGenerator::generate(&scan_data, &config, &selected_resources, &output_path)
+                .await;
+
+        assert!(result.is_ok(), "generate failed: {:?}", result.err());
+        let tf_path = output_path.join("cloudfront_distributions.tf");
+        assert!(tf_path.exists(), "cloudfront_distributions.tf should exist");
+        let content = std::fs::read_to_string(tf_path).unwrap();
+        assert!(
+            content.contains("aws_cloudfront_distribution"),
+            "Content should contain aws_cloudfront_distribution"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_generate_aws_apigateway() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path().to_path_buf();
+
+        let scan_data = json!({
+            "provider": "aws",
+            "rest_apis": [
+                {
+                    "id": "abc123",
+                    "name": "my-api"
+                }
+            ]
+        });
+
+        let config = GenerationConfig {
+            output_path: output_path.to_str().unwrap().to_string(),
+            file_split_rule: "single".to_string(),
+            naming_convention: "snake_case".to_string(),
+            import_script_format: "sh".to_string(),
+            generate_readme: false,
+            selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
+        };
+
+        let selected_resources = HashMap::new();
+        let result =
+            TerraformGenerator::generate(&scan_data, &config, &selected_resources, &output_path)
+                .await;
+
+        assert!(result.is_ok(), "generate failed: {:?}", result.err());
+        let tf_path = output_path.join("rest_apis.tf");
+        assert!(tf_path.exists(), "rest_apis.tf should exist");
+        let content = std::fs::read_to_string(tf_path).unwrap();
+        assert!(
+            content.contains("aws_api_gateway_rest_api"),
+            "Content should contain aws_api_gateway_rest_api"
+        );
+        assert!(
+            content.contains("my-api"),
+            "Content should contain API name"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_generate_aws_sqs() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path().to_path_buf();
+
+        let scan_data = json!({
+            "provider": "aws",
+            "sqs_queues": [
+                {
+                    "queue_name": "test-queue",
+                    "queue_url": "https://sqs.us-east-1.amazonaws.com/123/test-queue"
+                }
+            ]
+        });
+
+        let config = GenerationConfig {
+            output_path: output_path.to_str().unwrap().to_string(),
+            file_split_rule: "single".to_string(),
+            naming_convention: "snake_case".to_string(),
+            import_script_format: "sh".to_string(),
+            generate_readme: false,
+            selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
+        };
+
+        let selected_resources = HashMap::new();
+        let result =
+            TerraformGenerator::generate(&scan_data, &config, &selected_resources, &output_path)
+                .await;
+
+        assert!(result.is_ok(), "generate failed: {:?}", result.err());
+        let tf_path = output_path.join("sqs_queues.tf");
+        assert!(tf_path.exists(), "sqs_queues.tf should exist");
+        let content = std::fs::read_to_string(tf_path).unwrap();
+        assert!(
+            content.contains("aws_sqs_queue"),
+            "Content should contain aws_sqs_queue"
+        );
+        assert!(
+            content.contains("test-queue"),
+            "Content should contain queue name"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_generate_aws_eventbridge() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path().to_path_buf();
+
+        let scan_data = json!({
+            "provider": "aws",
+            "eventbridge_rules": [
+                {
+                    "name": "test-rule"
+                }
+            ]
+        });
+
+        let config = GenerationConfig {
+            output_path: output_path.to_str().unwrap().to_string(),
+            file_split_rule: "single".to_string(),
+            naming_convention: "snake_case".to_string(),
+            import_script_format: "sh".to_string(),
+            generate_readme: false,
+            selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
+        };
+
+        let selected_resources = HashMap::new();
+        let result =
+            TerraformGenerator::generate(&scan_data, &config, &selected_resources, &output_path)
+                .await;
+
+        assert!(result.is_ok(), "generate failed: {:?}", result.err());
+        let tf_path = output_path.join("eventbridge_rules.tf");
+        assert!(tf_path.exists(), "eventbridge_rules.tf should exist");
+        let content = std::fs::read_to_string(tf_path).unwrap();
+        assert!(
+            content.contains("aws_cloudwatch_event_rule"),
+            "Content should contain aws_cloudwatch_event_rule"
+        );
+        assert!(
+            content.contains("test-rule"),
+            "Content should contain rule name"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_generate_aws_waf() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path().to_path_buf();
+
+        let scan_data = json!({
+            "provider": "aws",
+            "waf_web_acls": [
+                {
+                    "name": "test-acl",
+                    "id": "acl-123",
+                    "scope": "REGIONAL"
+                }
+            ]
+        });
+
+        let config = GenerationConfig {
+            output_path: output_path.to_str().unwrap().to_string(),
+            file_split_rule: "single".to_string(),
+            naming_convention: "snake_case".to_string(),
+            import_script_format: "sh".to_string(),
+            generate_readme: false,
+            selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
+        };
+
+        let selected_resources = HashMap::new();
+        let result =
+            TerraformGenerator::generate(&scan_data, &config, &selected_resources, &output_path)
+                .await;
+
+        assert!(result.is_ok(), "generate failed: {:?}", result.err());
+        let tf_path = output_path.join("waf_web_acls.tf");
+        assert!(tf_path.exists(), "waf_web_acls.tf should exist");
+        let content = std::fs::read_to_string(tf_path).unwrap();
+        assert!(
+            content.contains("aws_wafv2_web_acl"),
+            "Content should contain aws_wafv2_web_acl"
+        );
+        assert!(
+            content.contains("test-acl"),
+            "Content should contain ACL name"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_generate_aws_secrets_manager() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path().to_path_buf();
+
+        let scan_data = json!({
+            "provider": "aws",
+            "secrets": [
+                {
+                    "name": "my-secret"
+                }
+            ]
+        });
+
+        let config = GenerationConfig {
+            output_path: output_path.to_str().unwrap().to_string(),
+            file_split_rule: "single".to_string(),
+            naming_convention: "snake_case".to_string(),
+            import_script_format: "sh".to_string(),
+            generate_readme: false,
+            selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
+        };
+
+        let selected_resources = HashMap::new();
+        let result =
+            TerraformGenerator::generate(&scan_data, &config, &selected_resources, &output_path)
+                .await;
+
+        assert!(result.is_ok(), "generate failed: {:?}", result.err());
+        let tf_path = output_path.join("secrets.tf");
+        assert!(tf_path.exists(), "secrets.tf should exist");
+        let content = std::fs::read_to_string(tf_path).unwrap();
+        assert!(
+            content.contains("aws_secretsmanager_secret"),
+            "Content should contain aws_secretsmanager_secret"
+        );
+        assert!(
+            content.contains("my-secret"),
+            "Content should contain secret name"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_generate_aws_kms() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path().to_path_buf();
+
+        let scan_data = json!({
+            "provider": "aws",
+            "kms_keys": [
+                {
+                    "key_id": "key-123",
+                    "description": "Test key"
+                }
+            ]
+        });
+
+        let config = GenerationConfig {
+            output_path: output_path.to_str().unwrap().to_string(),
+            file_split_rule: "single".to_string(),
+            naming_convention: "snake_case".to_string(),
+            import_script_format: "sh".to_string(),
+            generate_readme: false,
+            selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
+        };
+
+        let selected_resources = HashMap::new();
+        let result =
+            TerraformGenerator::generate(&scan_data, &config, &selected_resources, &output_path)
+                .await;
+
+        assert!(result.is_ok(), "generate failed: {:?}", result.err());
+        let tf_path = output_path.join("kms_keys.tf");
+        assert!(tf_path.exists(), "kms_keys.tf should exist");
+        let content = std::fs::read_to_string(tf_path).unwrap();
+        assert!(
+            content.contains("aws_kms_key"),
+            "Content should contain aws_kms_key"
+        );
+    }
+
+    // ========================================
+    // generate() 新規Azureリソース型のテスト
+    // ========================================
+
+    #[tokio::test]
+    async fn test_generate_azure_aks() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path().to_path_buf();
+
+        let scan_data = json!({
+            "provider": "azure",
+            "aks_clusters": [
+                {
+                    "name": "test-aks",
+                    "resource_group": "rg-test",
+                    "location": "eastus"
+                }
+            ]
+        });
+
+        let config = GenerationConfig {
+            output_path: output_path.to_str().unwrap().to_string(),
+            file_split_rule: "single".to_string(),
+            naming_convention: "snake_case".to_string(),
+            import_script_format: "sh".to_string(),
+            generate_readme: false,
+            selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
+        };
+
+        let selected_resources = HashMap::new();
+        let result =
+            TerraformGenerator::generate(&scan_data, &config, &selected_resources, &output_path)
+                .await;
+
+        assert!(result.is_ok(), "generate failed: {:?}", result.err());
+        let tf_path = output_path.join("aks_clusters.tf");
+        assert!(tf_path.exists(), "aks_clusters.tf should exist");
+        let content = std::fs::read_to_string(tf_path).unwrap();
+        assert!(
+            content.contains("azurerm_kubernetes_cluster"),
+            "Content should contain azurerm_kubernetes_cluster"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_generate_azure_cosmosdb() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path().to_path_buf();
+
+        let scan_data = json!({
+            "provider": "azure",
+            "cosmosdb_accounts": [
+                {
+                    "name": "test-cosmos",
+                    "resource_group": "rg-test",
+                    "location": "eastus"
+                }
+            ]
+        });
+
+        let config = GenerationConfig {
+            output_path: output_path.to_str().unwrap().to_string(),
+            file_split_rule: "single".to_string(),
+            naming_convention: "snake_case".to_string(),
+            import_script_format: "sh".to_string(),
+            generate_readme: false,
+            selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
+        };
+
+        let selected_resources = HashMap::new();
+        let result =
+            TerraformGenerator::generate(&scan_data, &config, &selected_resources, &output_path)
+                .await;
+
+        assert!(result.is_ok(), "generate failed: {:?}", result.err());
+        let tf_path = output_path.join("cosmosdb_accounts.tf");
+        assert!(tf_path.exists(), "cosmosdb_accounts.tf should exist");
+        let content = std::fs::read_to_string(tf_path).unwrap();
+        assert!(
+            content.contains("azurerm_cosmosdb_account"),
+            "Content should contain azurerm_cosmosdb_account"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_generate_azure_keyvault() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path().to_path_buf();
+
+        let scan_data = json!({
+            "provider": "azure",
+            "key_vaults": [
+                {
+                    "name": "test-vault",
+                    "resource_group": "rg-test",
+                    "location": "eastus"
+                }
+            ]
+        });
+
+        let config = GenerationConfig {
+            output_path: output_path.to_str().unwrap().to_string(),
+            file_split_rule: "single".to_string(),
+            naming_convention: "snake_case".to_string(),
+            import_script_format: "sh".to_string(),
+            generate_readme: false,
+            selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
+        };
+
+        let selected_resources = HashMap::new();
+        let result =
+            TerraformGenerator::generate(&scan_data, &config, &selected_resources, &output_path)
+                .await;
+
+        assert!(result.is_ok(), "generate failed: {:?}", result.err());
+        let tf_path = output_path.join("key_vaults.tf");
+        assert!(tf_path.exists(), "key_vaults.tf should exist");
+        let content = std::fs::read_to_string(tf_path).unwrap();
+        assert!(
+            content.contains("azurerm_key_vault"),
+            "Content should contain azurerm_key_vault"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_generate_azure_eventhub() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path().to_path_buf();
+
+        let scan_data = json!({
+            "provider": "azure",
+            "eventhub_namespaces": [
+                {
+                    "name": "test-ns",
+                    "resource_group": "rg-test",
+                    "location": "eastus"
+                }
+            ]
+        });
+
+        let config = GenerationConfig {
+            output_path: output_path.to_str().unwrap().to_string(),
+            file_split_rule: "single".to_string(),
+            naming_convention: "snake_case".to_string(),
+            import_script_format: "sh".to_string(),
+            generate_readme: false,
+            selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: "terraform".to_string(),
+        };
+
+        let selected_resources = HashMap::new();
+        let result =
+            TerraformGenerator::generate(&scan_data, &config, &selected_resources, &output_path)
+                .await;
+
+        assert!(result.is_ok(), "generate failed: {:?}", result.err());
+        let tf_path = output_path.join("eventhub_namespaces.tf");
+        assert!(tf_path.exists(), "eventhub_namespaces.tf should exist");
+        let content = std::fs::read_to_string(tf_path).unwrap();
+        assert!(
+            content.contains("azurerm_eventhub_namespace"),
+            "Content should contain azurerm_eventhub_namespace"
+        );
+    }
+
+    // ========================================
+    // Terraform / OpenTofu バイナリ切替テスト
+    // ========================================
+
+    fn make_binary_test_config(output_path: &Path, binary: &str) -> GenerationConfig {
+        GenerationConfig {
+            output_path: output_path.to_str().unwrap().to_string(),
+            file_split_rule: "single".to_string(),
+            naming_convention: "snake_case".to_string(),
+            import_script_format: "sh".to_string(),
+            generate_readme: true,
+            selected_resources: HashMap::new(),
+            import_format: "script".to_string(),
+            modular: false,
+            modular_strategy: "by_service".to_string(),
+            use_public_modules: false,
+            terraform_binary: binary.to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_generate_readme_with_tofu_binary() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path();
+
+        let config = make_binary_test_config(output_path, "tofu");
+        let files = vec!["users.tf".to_string()];
+
+        let result = TerraformGenerator::generate_readme(&config, output_path, &files).await;
+        assert!(result.is_ok());
+
+        let readme_content = std::fs::read_to_string(output_path.join("README.md")).unwrap();
+        // OpenTofu モードでは "tofu init/plan/apply" を含む
+        assert!(
+            readme_content.contains("tofu init"),
+            "README should contain 'tofu init', got: {}",
+            readme_content
+        );
+        assert!(readme_content.contains("tofu plan"));
+        assert!(readme_content.contains("tofu apply"));
+        // 製品名は OpenTofu
+        assert!(readme_content.contains("OpenTofu"));
+        // "terraform init" 等の Terraform 特有文字列は含まれない
+        assert!(!readme_content.contains("terraform init"));
+        assert!(!readme_content.contains("terraform plan"));
+    }
+
+    #[tokio::test]
+    async fn test_generate_readme_with_terraform_binary_explicitly() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path();
+
+        let config = make_binary_test_config(output_path, "terraform");
+        let files = vec!["users.tf".to_string()];
+
+        TerraformGenerator::generate_readme(&config, output_path, &files)
+            .await
+            .unwrap();
+
+        let readme_content = std::fs::read_to_string(output_path.join("README.md")).unwrap();
+        assert!(readme_content.contains("terraform init"));
+        assert!(readme_content.contains("terraform plan"));
+        assert!(readme_content.contains("terraform apply"));
+        assert!(readme_content.contains("Terraform"));
+        // OpenTofu 文言は含まれない
+        assert!(!readme_content.contains("OpenTofu"));
+    }
+
+    #[tokio::test]
+    async fn test_generate_readme_empty_binary_falls_back_to_terraform() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path();
+
+        // terraform_binary が空文字 → terraform にフォールバック
+        let config = make_binary_test_config(output_path, "");
+        let files = vec!["users.tf".to_string()];
+
+        TerraformGenerator::generate_readme(&config, output_path, &files)
+            .await
+            .unwrap();
+
+        let readme_content = std::fs::read_to_string(output_path.join("README.md")).unwrap();
+        assert!(readme_content.contains("terraform init"));
+    }
+
+    #[tokio::test]
+    async fn test_generate_import_script_with_tofu_binary() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path();
+
+        let scan_data = json!({
+            "provider": "aws",
+            "users": [
+                {
+                    "user_name": "tofu-test-user",
+                    "arn": "arn:aws:iam::123456789012:user/tofu-test-user"
+                }
+            ]
+        });
+
+        let config = make_binary_test_config(output_path, "tofu");
+        let selected_resources = HashMap::new();
+
+        let result = TerraformGenerator::generate_import_script(
+            &scan_data,
+            &config,
+            &selected_resources,
+            output_path,
+        )
+        .await
+        .unwrap();
+        let script_name = result.expect("import script should be generated");
+
+        let script_content = std::fs::read_to_string(output_path.join(script_name)).unwrap();
+        // tofu バイナリを使用したコマンド（"tofu import "）が含まれる
+        assert!(
+            script_content.contains("tofu import "),
+            "Script should contain 'tofu import ', got: {}",
+            script_content
+        );
+        // 元の "terraform import" は置換されている（残らない）
+        assert!(
+            !script_content.contains("terraform import "),
+            "Script should NOT contain 'terraform import ', got: {}",
+            script_content
+        );
+    }
+
+    #[tokio::test]
+    async fn test_generate_import_script_with_terraform_binary_unchanged() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path();
+
+        let scan_data = json!({
+            "provider": "aws",
+            "users": [
+                {
+                    "user_name": "tf-test-user",
+                    "arn": "arn:aws:iam::123456789012:user/tf-test-user"
+                }
+            ]
+        });
+
+        let config = make_binary_test_config(output_path, "terraform");
+        let selected_resources = HashMap::new();
+
+        let script_name = TerraformGenerator::generate_import_script(
+            &scan_data,
+            &config,
+            &selected_resources,
+            output_path,
+        )
+        .await
+        .unwrap()
+        .expect("import script should be generated");
+
+        let script_content = std::fs::read_to_string(output_path.join(script_name)).unwrap();
+        assert!(script_content.contains("terraform import "));
+        assert!(!script_content.contains("tofu import "));
+    }
+
+    #[tokio::test]
+    async fn test_generate_import_script_ps1_with_tofu_binary() {
+        let temp_dir = TempDir::new().unwrap();
+        let output_path = temp_dir.path();
+
+        let scan_data = json!({
+            "provider": "aws",
+            "users": [
+                {
+                    "user_name": "ps1-tofu-user",
+                    "arn": "arn:aws:iam::123456789012:user/ps1-tofu-user"
+                }
+            ]
+        });
+
+        let mut config = make_binary_test_config(output_path, "tofu");
+        config.import_script_format = "ps1".to_string();
+
+        let script_name = TerraformGenerator::generate_import_script(
+            &scan_data,
+            &config,
+            &HashMap::new(),
+            output_path,
+        )
+        .await
+        .unwrap()
+        .expect("ps1 script should be generated");
+        assert_eq!(script_name, "import.ps1");
+
+        let script_content = std::fs::read_to_string(output_path.join(script_name)).unwrap();
+        assert!(script_content.contains("tofu import "));
+        assert!(!script_content.contains("terraform import "));
     }
 }

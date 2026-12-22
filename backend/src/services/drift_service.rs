@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -17,6 +18,9 @@ use crate::services::scan_service::ScanService;
 pub struct DriftService {
     scan_service: Arc<ScanService>,
     reports: Arc<RwLock<HashMap<String, DriftDetectionResponse>>>,
+    #[cfg(feature = "persistence")]
+    repo:
+        Option<Arc<dyn crate::infra::persistence::repositories::drift_repository::DriftRepository>>,
 }
 
 impl DriftService {
@@ -24,7 +28,19 @@ impl DriftService {
         Self {
             scan_service,
             reports: Arc::new(RwLock::new(HashMap::new())),
+            #[cfg(feature = "persistence")]
+            repo: None,
         }
+    }
+
+    /// Enterprise永続化リポジトリを設定
+    #[cfg(feature = "persistence")]
+    pub fn with_repository(
+        mut self,
+        repo: Arc<dyn crate::infra::persistence::repositories::drift_repository::DriftRepository>,
+    ) -> Self {
+        self.repo = Some(repo);
+        self
     }
 
     /// Terraform state とスキャン結果を比較してドリフトを検出する
@@ -336,6 +352,7 @@ mod tests {
             scan_targets: std::collections::HashMap::new(),
             filters: std::collections::HashMap::new(),
             include_tags: true,
+            multi_account: None,
         }
     }
 

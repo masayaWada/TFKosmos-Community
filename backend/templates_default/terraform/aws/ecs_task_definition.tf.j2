@@ -1,0 +1,36 @@
+resource "aws_ecs_task_definition" "{{ resource_name }}" {
+  family = "{{ task_def.family }}"
+{% if task_def.cpu %}
+  cpu    = "{{ task_def.cpu }}"
+{% endif %}
+{% if task_def.memory %}
+  memory = "{{ task_def.memory }}"
+{% endif %}
+{% if task_def.network_mode %}
+  network_mode = "{{ task_def.network_mode }}"
+{% endif %}
+{% if task_def.requires_compatibilities %}
+  requires_compatibilities = [
+{% for compat in task_def.requires_compatibilities %}
+    "{{ compat }}",
+{% endfor %}
+  ]
+{% endif %}
+{% if task_def.execution_role_arn %}
+  execution_role_arn = "{{ task_def.execution_role_arn }}"
+{% endif %}
+{% if task_def.task_role_arn %}
+  task_role_arn = "{{ task_def.task_role_arn }}"
+{% endif %}
+
+  # Container definitions imported from existing task definition
+  container_definitions = jsonencode({{ task_def.container_definitions | default(value="[]") }})
+{% if task_def.tags %}
+
+  tags = {
+{% for key in task_def.tags %}
+    "{{ key }}" = "{{ task_def.tags[key] }}"
+{% endfor %}
+  }
+{% endif %}
+}

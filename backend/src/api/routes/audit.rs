@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use axum::{
     extract::{Query, State},
     response::Json,
@@ -61,14 +62,14 @@ mod tests {
         let app = axum::Router::new()
             .nest("/api/audit", router(service))
             .layer(ServiceBuilder::new().layer(CorsLayer::permissive()));
-        TestServer::new(app.into_make_service()).unwrap()
+        TestServer::new(app.into_make_service())
     }
 
     fn create_test_app_with_service(service: Arc<AuditService>) -> TestServer {
         let app = axum::Router::new()
             .nest("/api/audit", router(service))
             .layer(ServiceBuilder::new().layer(CorsLayer::permissive()));
-        TestServer::new(app.into_make_service()).unwrap()
+        TestServer::new(app.into_make_service())
     }
 
     #[tokio::test]

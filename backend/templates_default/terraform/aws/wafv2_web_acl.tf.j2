@@ -1,0 +1,25 @@
+resource "aws_wafv2_web_acl" "{{ resource_name }}" {
+  name  = "{{ web_acl.name }}"
+  scope = "{{ web_acl.scope }}"
+{% if web_acl.description %}
+  description = "{{ web_acl.description }}"
+{% endif %}
+
+  default_action {
+    allow {}
+  }
+
+  visibility_config {
+    cloudwatch_metrics_enabled = true
+    metric_name                = "{{ web_acl.name }}"
+    sampled_requests_enabled   = true
+  }
+{% if web_acl.tags %}
+
+  tags = {
+{% for key in web_acl.tags %}
+    "{{ key }}" = "{{ web_acl.tags[key] }}"
+{% endfor %}
+  }
+{% endif %}
+}

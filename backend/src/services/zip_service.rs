@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use anyhow::Result;
 use std::path::PathBuf;
 
@@ -7,7 +8,7 @@ pub struct ZipService;
 impl ZipService {
     /// 指定ディレクトリをZIPファイルとして圧縮し、バイト列を返す
     pub async fn create_zip(output_path: &str, generation_id: &str) -> Result<Vec<u8>> {
-        use zip::write::{FileOptions, ZipWriter};
+        use zip::write::{SimpleFileOptions, ZipWriter};
         use zip::CompressionMethod;
 
         let path = PathBuf::from(output_path);
@@ -58,7 +59,8 @@ impl ZipService {
         let mut zip_data = Vec::new();
         {
             let mut zip = ZipWriter::new(std::io::Cursor::new(&mut zip_data));
-            let options = FileOptions::default().compression_method(CompressionMethod::Deflated);
+            let options =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
             Self::add_directory_to_zip(&mut zip, &path, &path, options)?;
 
@@ -79,7 +81,7 @@ impl ZipService {
         zip: &mut zip::ZipWriter<std::io::Cursor<&mut Vec<u8>>>,
         dir: &PathBuf,
         base: &PathBuf,
-        options: zip::write::FileOptions,
+        options: zip::write::SimpleFileOptions,
     ) -> Result<()> {
         use std::io::{Read, Write};
 
@@ -198,7 +200,7 @@ mod tests {
         let mut found_nested = false;
         for i in 0..archive.len() {
             let file = archive.by_index(i).unwrap();
-            if file.name().contains("nested.tf") {
+            if file.name().unwrap().contains("nested.tf") {
                 found_nested = true;
                 break;
             }

@@ -1,0 +1,42 @@
+resource "aws_eks_cluster" "{{ resource_name }}" {
+  name     = "{{ cluster.name }}"
+{% if cluster.role_arn %}
+  role_arn = "{{ cluster.role_arn }}"
+{% endif %}
+{% if cluster.version %}
+  version  = "{{ cluster.version }}"
+{% endif %}
+{% if cluster.vpc_config %}
+
+  vpc_config {
+{% if cluster.vpc_config.subnet_ids %}
+    subnet_ids = [
+{% for subnet_id in cluster.vpc_config.subnet_ids %}
+      "{{ subnet_id }}",
+{% endfor %}
+    ]
+{% endif %}
+{% if cluster.vpc_config.security_group_ids %}
+    security_group_ids = [
+{% for sg_id in cluster.vpc_config.security_group_ids %}
+      "{{ sg_id }}",
+{% endfor %}
+    ]
+{% endif %}
+{% if cluster.vpc_config.endpoint_public_access is defined %}
+    endpoint_public_access  = {{ cluster.vpc_config.endpoint_public_access | lower }}
+{% endif %}
+{% if cluster.vpc_config.endpoint_private_access is defined %}
+    endpoint_private_access = {{ cluster.vpc_config.endpoint_private_access | lower }}
+{% endif %}
+  }
+{% endif %}
+{% if cluster.tags %}
+
+  tags = {
+{% for key in cluster.tags %}
+    "{{ key }}" = "{{ cluster.tags[key] }}"
+{% endfor %}
+  }
+{% endif %}
+}

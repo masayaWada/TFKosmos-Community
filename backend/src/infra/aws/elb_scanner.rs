@@ -276,6 +276,7 @@ mod tests {
             include_tags: true,
             assume_role_arn: None,
             assume_role_session_name: None,
+            multi_account: None,
         }
     }
 

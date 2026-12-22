@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use super::lexer::Operator;
 use super::parser::{Expr, Value};
 use serde_json::Value as JsonValue;

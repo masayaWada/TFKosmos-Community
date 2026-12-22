@@ -1,0 +1,19 @@
+resource "aws_route53_zone" "{{ resource_name }}" {
+  name    = "{{ zone.name }}"
+{% if zone.comment %}
+  comment = "{{ zone.comment }}"
+{% endif %}
+{% if zone.private_zone %}
+
+  vpc {
+    vpc_id = "TODO_VPC_ID"
+  }
+{% endif %}
+{% if zone.tags %}
+  tags = {
+{% for key in zone.tags %}
+    "{{ key }}" = "{{ zone.tags[key] }}"
+{% endfor %}
+  }
+{% endif %}
+}

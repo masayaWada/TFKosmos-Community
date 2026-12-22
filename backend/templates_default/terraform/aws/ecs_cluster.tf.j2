@@ -1,0 +1,28 @@
+resource "aws_ecs_cluster" "{{ resource_name }}" {
+  name = "{{ cluster.cluster_name }}"
+{% if cluster.capacity_providers %}
+
+  capacity_providers = [
+{% for cp in cluster.capacity_providers %}
+    "{{ cp }}",
+{% endfor %}
+  ]
+{% endif %}
+{% if cluster.settings %}
+{% for setting in cluster.settings %}
+
+  setting {
+    name  = "{{ setting.name }}"
+    value = "{{ setting.value }}"
+  }
+{% endfor %}
+{% endif %}
+{% if cluster.tags %}
+
+  tags = {
+{% for key in cluster.tags %}
+    "{{ key }}" = "{{ cluster.tags[key] }}"
+{% endfor %}
+  }
+{% endif %}
+}

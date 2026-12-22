@@ -654,6 +654,7 @@ mod tests {
             scan_targets,
             filters,
             include_tags: true,
+            multi_account: None,
         }
     }
 

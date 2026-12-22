@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use axum::{
     extract::{Path, Query, State},
     response::Json,
@@ -15,11 +16,11 @@ use crate::services::resource_service::{ResourceError, ResourceService};
 
 pub fn router(service: Arc<ResourceService>) -> Router {
     Router::new()
-        .route("/:scan_id", get(get_resources))
-        .route("/:scan_id/query", post(query_resources))
-        .route("/:scan_id/dependencies", get(get_dependencies))
-        .route("/:scan_id/select", post(select_resources))
-        .route("/:scan_id/select", get(get_selected_resources))
+        .route("/{scan_id}", get(get_resources))
+        .route("/{scan_id}/query", post(query_resources))
+        .route("/{scan_id}/dependencies", get(get_dependencies))
+        .route("/{scan_id}/select", post(select_resources))
+        .route("/{scan_id}/select", get(get_selected_resources))
         .with_state(service)
 }
 
@@ -180,6 +181,7 @@ mod tests {
             scan_targets: Default::default(),
             filters: Default::default(),
             include_tags: true,
+            multi_account: None,
         }
     }
 
@@ -191,7 +193,7 @@ mod tests {
 
     fn create_test_app(resource_service: Arc<ResourceService>) -> TestServer {
         let app = Router::new().nest("/api/resources", router(resource_service));
-        TestServer::new(app.into_make_service()).unwrap()
+        TestServer::new(app.into_make_service())
     }
 
     #[tokio::test]

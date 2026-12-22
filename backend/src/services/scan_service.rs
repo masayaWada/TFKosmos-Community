@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use anyhow::Result;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,12 @@ pub struct ScanProgressEvent {
     pub resource_count: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<serde_json::Value>,
+    /// マルチアカウントスキャン時のアカウントID
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
+    /// マルチアカウントスキャン時のアカウント名
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_name: Option<String>,
 }
 
 /// スキャナー作成のトレイト（DIとモック化のため）
@@ -158,6 +165,9 @@ struct ScanResult {
 pub struct ScanService {
     factory: Arc<dyn ScannerFactory>,
     results: ScanResults,
+    /// Enterprise永続化: ライトスルーでDBにも保存
+    #[cfg(feature = "persistence")]
+    repo: Option<Arc<dyn crate::infra::persistence::repositories::scan_repository::ScanRepository>>,
 }
 
 impl ScanService {
@@ -165,6 +175,68 @@ impl ScanService {
         Self {
             factory,
             results: Arc::new(RwLock::new(HashMap::new())),
+            #[cfg(feature = "persistence")]
+            repo: None,
+        }
+    }
+
+    /// Enterprise永続化リポジトリを設定
+    #[cfg(feature = "persistence")]
+    pub fn with_repository(
+        mut self,
+        repo: Arc<dyn crate::infra::persistence::repositories::scan_repository::ScanRepository>,
+    ) -> Self {
+        self.repo = Some(repo);
+        self
+    }
+
+    /// DB に永続化（Enterprise のみ、エラーはログして続行）
+    #[cfg(feature = "persistence")]
+    async fn persist_scan(&self, scan_id: &str) {
+        if let Some(ref repo) = self.repo {
+            let results = self.results.read().await;
+            if let Some(entry) = results.get(scan_id) {
+                let record = crate::infra::persistence::repositories::scan_repository::ScanRecord {
+                    id: entry.scan_id.clone(),
+                    status: entry.status.clone(),
+                    progress: entry.progress.unwrap_or(0),
+                    message: entry.message.clone(),
+                    config: serde_json::to_value(&entry._config).unwrap_or_default(),
+                    data: entry.data.clone(),
+                    created_at: chrono::Utc::now().to_rfc3339(),
+                    updated_at: chrono::Utc::now().to_rfc3339(),
+                };
+                drop(results);
+                if let Err(e) = repo.insert(&record).await {
+                    tracing::warn!(scan_id = %scan_id, error = %e, "DB永続化に失敗（スキャン初期化）");
+                }
+            }
+        }
+    }
+
+    /// DB のステータスを更新（Enterprise のみ）
+    #[cfg(feature = "persistence")]
+    async fn persist_status(
+        &self,
+        scan_id: &str,
+        status: &str,
+        progress: u32,
+        message: Option<&str>,
+    ) {
+        if let Some(ref repo) = self.repo {
+            if let Err(e) = repo.update_status(scan_id, status, progress, message).await {
+                tracing::warn!(scan_id = %scan_id, error = %e, "DB永続化に失敗（ステータス更新）");
+            }
+        }
+    }
+
+    /// DB のスキャンデータを更新（Enterprise のみ）
+    #[cfg(feature = "persistence")]
+    async fn persist_data(&self, scan_id: &str, data: &serde_json::Value) {
+        if let Some(ref repo) = self.repo {
+            if let Err(e) = repo.update_data(scan_id, data).await {
+                tracing::warn!(scan_id = %scan_id, error = %e, "DB永続化に失敗（データ更新）");
+            }
         }
     }
 
@@ -239,6 +311,8 @@ impl ScanService {
                         resource_type,
                         resource_count,
                         data: None,
+                        account_id: None,
+                        account_name: None,
                     })
                     .await;
             });
@@ -250,6 +324,9 @@ impl ScanService {
         results: &ScanResults,
         scan_id: &str,
         result: Result<serde_json::Value>,
+        #[cfg(feature = "persistence")] repo: Option<
+            Arc<dyn crate::infra::persistence::repositories::scan_repository::ScanRepository>,
+        >,
     ) {
         match result {
             Ok(json_data) => {
@@ -258,18 +335,37 @@ impl ScanService {
                     entry.status = "completed".to_string();
                     entry.progress = Some(100);
                     entry.message = Some("スキャンが完了しました".to_string());
-                    entry.data = Some(json_data);
+                    entry.data = Some(json_data.clone());
                     tracing::info!(scan_id = %scan_id, "Scan completed successfully");
                 } else {
                     tracing::error!(scan_id = %scan_id, "Scan result not found");
                 }
+                drop(r);
+
+                // Enterprise: DB永続化
+                #[cfg(feature = "persistence")]
+                if let Some(ref repo) = repo {
+                    let _ = repo
+                        .update_status(scan_id, "completed", 100, Some("スキャンが完了しました"))
+                        .await;
+                    let _ = repo.update_data(scan_id, &json_data).await;
+                }
             }
             Err(e) => {
                 tracing::error!(scan_id = %scan_id, error = %e, "Scan failed");
+                let error_msg = format!("スキャンに失敗しました: {}", e);
                 let mut r = results.write().await;
                 if let Some(entry) = r.get_mut(scan_id) {
                     entry.status = "failed".to_string();
-                    entry.message = Some(format!("スキャンに失敗しました: {}", e));
+                    entry.message = Some(error_msg.clone());
+                }
+                drop(r);
+
+                #[cfg(feature = "persistence")]
+                if let Some(ref repo) = repo {
+                    let _ = repo
+                        .update_status(scan_id, "failed", 0, Some(&error_msg))
+                        .await;
                 }
             }
         }
@@ -281,6 +377,9 @@ impl ScanService {
         scan_id: &str,
         tx: mpsc::Sender<ScanProgressEvent>,
         result: Result<serde_json::Value>,
+        #[cfg(feature = "persistence")] repo: Option<
+            Arc<dyn crate::infra::persistence::repositories::scan_repository::ScanRepository>,
+        >,
     ) {
         match result {
             Ok(json_data) => {
@@ -292,6 +391,15 @@ impl ScanService {
                     entry.data = Some(json_data.clone());
                 }
                 drop(r);
+
+                #[cfg(feature = "persistence")]
+                if let Some(ref repo) = repo {
+                    let _ = repo
+                        .update_status(scan_id, "completed", 100, Some("スキャンが完了しました"))
+                        .await;
+                    let _ = repo.update_data(scan_id, &json_data).await;
+                }
+
                 let _ = tx
                     .send(ScanProgressEvent {
                         scan_id: scan_id.to_string(),
@@ -301,6 +409,8 @@ impl ScanService {
                         resource_type: None,
                         resource_count: None,
                         data: Some(json_data),
+                        account_id: None,
+                        account_name: None,
                     })
                     .await;
             }
@@ -312,6 +422,14 @@ impl ScanService {
                     entry.message = Some(error_msg.clone());
                 }
                 drop(r);
+
+                #[cfg(feature = "persistence")]
+                if let Some(ref repo) = repo {
+                    let _ = repo
+                        .update_status(scan_id, "failed", 0, Some(&error_msg))
+                        .await;
+                }
+
                 let _ = tx
                     .send(ScanProgressEvent {
                         scan_id: scan_id.to_string(),
@@ -321,6 +439,8 @@ impl ScanService {
                         resource_type: None,
                         resource_count: None,
                         data: None,
+                        account_id: None,
+                        account_name: None,
                     })
                     .await;
             }
@@ -334,12 +454,25 @@ impl ScanService {
 
         Self::init_scan_result_in(&results, &scan_id, &config).await;
 
+        // Enterprise: DB に初期エントリを永続化
+        #[cfg(feature = "persistence")]
+        self.persist_scan(&scan_id).await;
+
         let scan_id_clone = scan_id.clone();
+        #[cfg(feature = "persistence")]
+        let repo = self.repo.clone();
         tokio::spawn(async move {
             let callback =
                 Self::make_simple_progress_callback(scan_id_clone.clone(), results.clone());
             let result = factory.run_scan(config, callback).await;
-            Self::finalize_scan(&results, &scan_id_clone, result).await;
+            Self::finalize_scan(
+                &results,
+                &scan_id_clone,
+                result,
+                #[cfg(feature = "persistence")]
+                repo,
+            )
+            .await;
         });
 
         Ok(scan_id)
@@ -357,6 +490,10 @@ impl ScanService {
 
         Self::init_scan_result_in(&results, &scan_id, &config).await;
 
+        // Enterprise: DB に初期エントリを永続化
+        #[cfg(feature = "persistence")]
+        self.persist_scan(&scan_id).await;
+
         // 初期イベントを送信
         let _ = tx
             .send(ScanProgressEvent {
@@ -367,11 +504,15 @@ impl ScanService {
                 resource_type: None,
                 resource_count: None,
                 data: None,
+                account_id: None,
+                account_name: None,
             })
             .await;
 
         let scan_id_clone = scan_id.clone();
         let tx_clone = tx.clone();
+        #[cfg(feature = "persistence")]
+        let repo = self.repo.clone();
         tokio::spawn(async move {
             let callback = Self::make_stream_progress_callback(
                 scan_id_clone.clone(),
@@ -379,7 +520,15 @@ impl ScanService {
                 tx_clone.clone(),
             );
             let result = factory.run_scan(config, callback).await;
-            Self::finalize_scan_stream(&results, &scan_id_clone, tx_clone, result).await;
+            Self::finalize_scan_stream(
+                &results,
+                &scan_id_clone,
+                tx_clone,
+                result,
+                #[cfg(feature = "persistence")]
+                repo,
+            )
+            .await;
         });
 
         Ok(rx)
@@ -537,6 +686,82 @@ impl ScanService {
                             {
                                 summary.insert("sns_subscriptions".to_string(), v.len());
                             }
+                            // ECS
+                            if let Some(v) = data.get("ecs_clusters").and_then(|v| v.as_array()) {
+                                summary.insert("ecs_clusters".to_string(), v.len());
+                            }
+                            if let Some(v) = data.get("ecs_services").and_then(|v| v.as_array()) {
+                                summary.insert("ecs_services".to_string(), v.len());
+                            }
+                            if let Some(v) =
+                                data.get("ecs_task_definitions").and_then(|v| v.as_array())
+                            {
+                                summary.insert("ecs_task_definitions".to_string(), v.len());
+                            }
+                            // Secrets Manager
+                            if let Some(v) = data.get("secrets").and_then(|v| v.as_array()) {
+                                summary.insert("secrets".to_string(), v.len());
+                            }
+                            // SQS
+                            if let Some(v) = data.get("sqs_queues").and_then(|v| v.as_array()) {
+                                summary.insert("sqs_queues".to_string(), v.len());
+                            }
+                            // KMS
+                            if let Some(v) = data.get("kms_keys").and_then(|v| v.as_array()) {
+                                summary.insert("kms_keys".to_string(), v.len());
+                            }
+                            if let Some(v) = data.get("kms_aliases").and_then(|v| v.as_array()) {
+                                summary.insert("kms_aliases".to_string(), v.len());
+                            }
+                            // Route53
+                            if let Some(v) = data.get("hosted_zones").and_then(|v| v.as_array()) {
+                                summary.insert("hosted_zones".to_string(), v.len());
+                            }
+                            if let Some(v) = data.get("route53_records").and_then(|v| v.as_array())
+                            {
+                                summary.insert("route53_records".to_string(), v.len());
+                            }
+                            // EventBridge
+                            if let Some(v) =
+                                data.get("eventbridge_rules").and_then(|v| v.as_array())
+                            {
+                                summary.insert("eventbridge_rules".to_string(), v.len());
+                            }
+                            if let Some(v) =
+                                data.get("eventbridge_targets").and_then(|v| v.as_array())
+                            {
+                                summary.insert("eventbridge_targets".to_string(), v.len());
+                            }
+                            // EKS
+                            if let Some(v) = data.get("eks_clusters").and_then(|v| v.as_array()) {
+                                summary.insert("eks_clusters".to_string(), v.len());
+                            }
+                            if let Some(v) = data.get("eks_node_groups").and_then(|v| v.as_array())
+                            {
+                                summary.insert("eks_node_groups".to_string(), v.len());
+                            }
+                            // CloudFront
+                            if let Some(v) = data
+                                .get("cloudfront_distributions")
+                                .and_then(|v| v.as_array())
+                            {
+                                summary.insert("cloudfront_distributions".to_string(), v.len());
+                            }
+                            // API Gateway
+                            if let Some(v) = data.get("rest_apis").and_then(|v| v.as_array()) {
+                                summary.insert("rest_apis".to_string(), v.len());
+                            }
+                            if let Some(v) = data.get("http_apis").and_then(|v| v.as_array()) {
+                                summary.insert("http_apis".to_string(), v.len());
+                            }
+                            // WAFv2
+                            if let Some(v) = data.get("waf_web_acls").and_then(|v| v.as_array()) {
+                                summary.insert("waf_web_acls".to_string(), v.len());
+                            }
+                            if let Some(v) = data.get("waf_rule_groups").and_then(|v| v.as_array())
+                            {
+                                summary.insert("waf_rule_groups".to_string(), v.len());
+                            }
                         } else if provider == "azure" {
                             // IAM
                             if let Some(role_definitions) =
@@ -582,6 +807,43 @@ impl ScanService {
                             }
                             if let Some(v) = data.get("function_apps").and_then(|v| v.as_array()) {
                                 summary.insert("function_apps".to_string(), v.len());
+                            }
+                            // AKS
+                            if let Some(v) = data.get("aks_clusters").and_then(|v| v.as_array()) {
+                                summary.insert("aks_clusters".to_string(), v.len());
+                            }
+                            // Cosmos DB
+                            if let Some(v) =
+                                data.get("cosmosdb_accounts").and_then(|v| v.as_array())
+                            {
+                                summary.insert("cosmosdb_accounts".to_string(), v.len());
+                            }
+                            if let Some(v) =
+                                data.get("cosmosdb_databases").and_then(|v| v.as_array())
+                            {
+                                summary.insert("cosmosdb_databases".to_string(), v.len());
+                            }
+                            // Key Vault
+                            if let Some(v) = data.get("key_vaults").and_then(|v| v.as_array()) {
+                                summary.insert("key_vaults".to_string(), v.len());
+                            }
+                            // Front Door
+                            if let Some(v) =
+                                data.get("frontdoor_profiles").and_then(|v| v.as_array())
+                            {
+                                summary.insert("frontdoor_profiles".to_string(), v.len());
+                            }
+                            // Application Gateway
+                            if let Some(v) =
+                                data.get("application_gateways").and_then(|v| v.as_array())
+                            {
+                                summary.insert("application_gateways".to_string(), v.len());
+                            }
+                            // Event Hub
+                            if let Some(v) =
+                                data.get("eventhub_namespaces").and_then(|v| v.as_array())
+                            {
+                                summary.insert("eventhub_namespaces".to_string(), v.len());
                             }
                         }
                     }
@@ -713,6 +975,7 @@ mod tests {
             scan_targets: std::collections::HashMap::new(),
             filters: std::collections::HashMap::new(),
             include_tags: true,
+            multi_account: None,
         };
         service
             .insert_test_scan_data(
@@ -755,6 +1018,7 @@ mod tests {
             scan_targets: std::collections::HashMap::new(),
             filters: std::collections::HashMap::new(),
             include_tags: true,
+            multi_account: None,
         };
         let result = service.start_scan(config).await;
         assert!(result.is_ok());
@@ -777,6 +1041,7 @@ mod tests {
             scan_targets: std::collections::HashMap::new(),
             filters: std::collections::HashMap::new(),
             include_tags: true,
+            multi_account: None,
         }
     }
 
@@ -796,6 +1061,7 @@ mod tests {
             scan_targets: std::collections::HashMap::new(),
             filters: std::collections::HashMap::new(),
             include_tags: true,
+            multi_account: None,
         }
     }
 
