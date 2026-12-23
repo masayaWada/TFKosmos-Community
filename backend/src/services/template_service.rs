@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use crate::models::{TemplateValidationResponse, ValidationError};
 use anyhow::Result;
 use serde_json::{json, Value};

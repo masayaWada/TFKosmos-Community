@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! リソース管理サービス
 //!
 //! スキャン済みクラウドリソースの取得・フィルタリング・選択状態の管理を担当する。
@@ -725,6 +726,7 @@ mod tests {
             scan_targets: HashMap::new(),
             filters: HashMap::new(),
             include_tags: true,
+            multi_account: None,
         };
         scan_service
             .insert_test_scan_data(
@@ -787,6 +789,7 @@ mod tests {
             scan_targets: HashMap::new(),
             filters: HashMap::new(),
             include_tags: true,
+            multi_account: None,
         };
         scan_service
             .insert_test_scan_data(

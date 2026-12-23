@@ -1,0 +1,26 @@
+resource "aws_ecs_service" "{{ resource_name }}" {
+  name            = "{{ service.service_name }}"
+{% if service.cluster_arn %}
+  cluster         = "{{ service.cluster_arn }}"
+{% endif %}
+{% if service.task_definition %}
+  task_definition = "{{ service.task_definition }}"
+{% endif %}
+{% if service.desired_count is defined %}
+  desired_count   = {{ service.desired_count }}
+{% endif %}
+{% if service.launch_type %}
+  launch_type     = "{{ service.launch_type }}"
+{% endif %}
+{% if service.scheduling_strategy %}
+  scheduling_strategy = "{{ service.scheduling_strategy }}"
+{% endif %}
+{% if service.tags %}
+
+  tags = {
+{% for key in service.tags %}
+    "{{ key }}" = "{{ service.tags[key] }}"
+{% endfor %}
+  }
+{% endif %}
+}

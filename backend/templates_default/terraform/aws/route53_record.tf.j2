@@ -1,0 +1,23 @@
+resource "aws_route53_record" "{{ resource_name }}" {
+  zone_id = "{{ record.zone_id }}"
+  name    = "{{ record.name }}"
+  type    = "{{ record.type }}"
+{% if record.ttl %}
+  ttl     = {{ record.ttl }}
+{% endif %}
+{% if record.records %}
+  records = [
+{% for r in record.records %}
+    "{{ r }}",
+{% endfor %}
+  ]
+{% endif %}
+{% if record.alias_target %}
+
+  alias {
+    name                   = "{{ record.alias_target.dns_name }}"
+    zone_id                = "{{ record.alias_target.hosted_zone_id }}"
+    evaluate_target_health = {{ record.alias_target.evaluate_target_health | lower }}
+  }
+{% endif %}
+}

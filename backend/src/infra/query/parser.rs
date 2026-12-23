@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use super::lexer::{LogicalOp, Operator, Token};
 
 #[derive(Debug, Clone)]

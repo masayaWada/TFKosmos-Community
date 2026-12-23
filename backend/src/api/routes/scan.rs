@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use axum::{
     extract::{Path, State},
     response::{
@@ -23,7 +24,7 @@ pub fn router(service: Arc<ScanService>) -> Router {
         .route("/azure", post(scan_azure))
         .route("/aws/stream", post(scan_aws_stream))
         .route("/azure/stream", post(scan_azure_stream))
-        .route("/:scan_id/status", get(get_scan_status))
+        .route("/{scan_id}/status", get(get_scan_status))
         .with_state(service)
 }
 
@@ -180,7 +181,7 @@ mod tests {
     #[tokio::test]
     async fn test_scan_aws_endpoint() {
         let app = create_test_app();
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let mut scan_targets = HashMap::new();
         scan_targets.insert("users".to_string(), true);
@@ -217,7 +218,7 @@ mod tests {
     #[tokio::test]
     async fn test_scan_aws_endpoint_with_profile() {
         let app = create_test_app();
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let mut scan_targets = HashMap::new();
         scan_targets.insert("users".to_string(), true);
@@ -244,7 +245,7 @@ mod tests {
     #[tokio::test]
     async fn test_scan_azure_endpoint() {
         let app = create_test_app();
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let mut scan_targets = HashMap::new();
         scan_targets.insert("role_definitions".to_string(), true);
@@ -282,7 +283,7 @@ mod tests {
     #[tokio::test]
     async fn test_get_scan_status_not_found() {
         let app = create_test_app();
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let response = server
             .get("/api/scan/00000000-0000-0000-0000-000000000000/status")
@@ -300,7 +301,7 @@ mod tests {
     #[tokio::test]
     async fn test_start_scan_stream_aws() {
         let app = create_test_app();
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let mut scan_targets = HashMap::new();
         scan_targets.insert("users".to_string(), true);
@@ -340,7 +341,7 @@ mod tests {
     #[tokio::test]
     async fn test_get_scan_status_after_start() {
         let app = create_test_app();
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let mut scan_targets = HashMap::new();
         scan_targets.insert("users".to_string(), true);

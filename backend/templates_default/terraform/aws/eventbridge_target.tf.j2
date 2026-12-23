@@ -1,0 +1,14 @@
+resource "aws_cloudwatch_event_target" "{{ resource_name }}" {
+  rule      = "{{ target.rule_name }}"
+  target_id = "{{ target.target_id }}"
+  arn       = "{{ target.arn }}"
+{% if target.input %}
+  input = "{{ target.input }}"
+{% endif %}
+{% if target.input_path %}
+  input_path = "{{ target.input_path }}"
+{% endif %}
+{% if target.role_arn %}
+  role_arn = "{{ target.role_arn }}"
+{% endif %}
+}

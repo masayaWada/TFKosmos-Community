@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use axum::{
     extract::{Path, State},
     response::Json,
@@ -15,7 +16,7 @@ use crate::services::resource_service::ResourceService;
 
 pub fn router(resource_service: Arc<ResourceService>) -> Router {
     Router::new()
-        .route("/:scan_id", post(export_resources))
+        .route("/{scan_id}", post(export_resources))
         .with_state(resource_service)
 }
 
@@ -87,7 +88,7 @@ mod tests {
         let app = axum::Router::new()
             .nest("/api/export", router(resource_service))
             .layer(ServiceBuilder::new().layer(CorsLayer::permissive()));
-        TestServer::new(app.into_make_service()).unwrap()
+        TestServer::new(app.into_make_service())
     }
 
     async fn make_resource_service_with_scan(
@@ -114,6 +115,7 @@ mod tests {
             scan_targets: std::collections::HashMap::new(),
             filters: std::collections::HashMap::new(),
             include_tags: true,
+            multi_account: None,
         };
 
         scan_service

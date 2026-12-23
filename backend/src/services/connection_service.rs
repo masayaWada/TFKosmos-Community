@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! クラウド接続テストサービス
 //!
 //! AWS・Azureへの接続確認と、Azureサブスクリプション/リソースグループの
@@ -48,6 +49,7 @@ pub trait CloudConnectionTester: Send + Sync {
 }
 
 /// 本番用クラウド接続テスター（AWS/Azure SDKを使用）
+#[allow(dead_code)]
 pub struct RealCloudConnectionTester;
 
 #[async_trait]

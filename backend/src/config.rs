@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use std::env;
 
 /// アプリケーション設定
@@ -21,6 +22,7 @@ pub enum Environment {
 
 impl Config {
     /// 環境変数から設定を読み込む
+    #[allow(dead_code)]
     pub fn from_env() -> Self {
         let environment = match env::var("TFKOSMOS_ENV")
             .unwrap_or_else(|_| "development".to_string())

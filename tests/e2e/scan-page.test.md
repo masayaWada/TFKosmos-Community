@@ -574,6 +574,166 @@ Claudeに以下のように指示してください：
 
 ---
 
+## 3.5 AWS新リソースカテゴリのスキャン対象テスト
+
+### テストケース 3.5.1: ECSカテゴリの表示
+
+**目的**: ECSカテゴリが表示され、Clusters / Services / Task Definitions の3つのチェックボックスがあることを確認する
+
+**手順**:
+1. AWS選択状態でスキャン対象セクションを確認
+2. ECSカテゴリのアコーディオンを展開
+3. 子チェックボックスを確認
+
+**期待結果**:
+- ECSカテゴリが表示される（data-testid: `category-ecs`）
+- 展開すると Clusters, Services, Task Definitions の3つのチェックボックスが表示される
+
+**結果**: [ ] 成功 / [ ] 失敗
+
+---
+
+### テストケース 3.5.2: EKSカテゴリの表示
+
+**目的**: EKSカテゴリが表示され、Clusters / Node Groups の2つのチェックボックスがあることを確認する
+
+**期待結果**:
+- EKSカテゴリが表示される（data-testid: `category-eks`）
+- 展開すると Clusters, Node Groups の2つのチェックボックスが表示される
+
+**結果**: [ ] 成功 / [ ] 失敗
+
+---
+
+### テストケース 3.5.3: Secrets Managerカテゴリの表示
+
+**期待結果**: Secrets Managerカテゴリ（data-testid: `category-secrets manager`）に Secrets チェックボックスが1つ
+
+**結果**: [ ] 成功 / [ ] 失敗
+
+---
+
+### テストケース 3.5.4: SQSカテゴリの表示
+
+**期待結果**: SQSカテゴリ（data-testid: `category-sqs`）に Queues チェックボックスが1つ
+
+**結果**: [ ] 成功 / [ ] 失敗
+
+---
+
+### テストケース 3.5.5: Route53カテゴリの表示
+
+**期待結果**: Route53カテゴリ（data-testid: `category-route53`）に Hosted Zones, Records の2チェックボックス
+
+**結果**: [ ] 成功 / [ ] 失敗
+
+---
+
+### テストケース 3.5.6: KMSカテゴリの表示
+
+**期待結果**: KMSカテゴリ（data-testid: `category-kms`）に Keys, Aliases の2チェックボックス
+
+**結果**: [ ] 成功 / [ ] 失敗
+
+---
+
+### テストケース 3.5.7: CloudFrontカテゴリの表示
+
+**期待結果**: CloudFrontカテゴリ（data-testid: `category-cloudfront`）に Distributions チェックボックスが1つ
+
+**結果**: [ ] 成功 / [ ] 失敗
+
+---
+
+### テストケース 3.5.8: API Gatewayカテゴリの表示
+
+**期待結果**: API Gatewayカテゴリ（data-testid: `category-api gateway`）に REST APIs, HTTP APIs の2チェックボックス
+
+**結果**: [ ] 成功 / [ ] 失敗
+
+---
+
+### テストケース 3.5.9: WAFv2カテゴリの表示
+
+**期待結果**: WAFv2カテゴリ（data-testid: `category-wafv2`）に Web ACLs, Rule Groups の2チェックボックス
+
+**結果**: [ ] 成功 / [ ] 失敗
+
+---
+
+### テストケース 3.5.10: EventBridgeカテゴリの表示
+
+**期待結果**: EventBridgeカテゴリ（data-testid: `category-eventbridge`）に Rules, Targets の2チェックボックス
+
+**結果**: [ ] 成功 / [ ] 失敗
+
+---
+
+### テストケース 3.5.11: すべて選択で新カテゴリも全チェック
+
+**目的**: 「すべて選択」チェックボックスをクリックすると、新リソースカテゴリの全チェックボックスもチェックされることを確認する
+
+**手順**:
+1. AWS選択状態で「すべて選択」をクリック
+2. 各新カテゴリのアコーディオンを展開
+3. すべてのチェックボックスがチェック済みであることを確認
+
+**結果**: [ ] 成功 / [ ] 失敗
+
+---
+
+## 3.6 Azure新リソースカテゴリのスキャン対象テスト
+
+### テストケース 3.6.1: AKSカテゴリの表示
+
+**手順**: Azureに切り替え、AKSカテゴリの存在とチェックボックスを確認
+
+**期待結果**: AKSカテゴリ（data-testid: `category-aks`）に AKS Clusters チェックボックスが1つ
+
+**結果**: [ ] 成功 / [ ] 失敗
+
+---
+
+### テストケース 3.6.2: Cosmos DBカテゴリの表示
+
+**期待結果**: Cosmos DBカテゴリ（data-testid: `category-cosmos db`）に Accounts, Databases の2チェックボックス
+
+**結果**: [ ] 成功 / [ ] 失敗
+
+---
+
+### テストケース 3.6.3: Key Vaultカテゴリの表示
+
+**期待結果**: Key Vaultカテゴリ（data-testid: `category-key vault`）に Key Vaults チェックボックスが1つ
+
+**結果**: [ ] 成功 / [ ] 失敗
+
+---
+
+### テストケース 3.6.4: Front Doorカテゴリの表示
+
+**期待結果**: Front Doorカテゴリ（data-testid: `category-front door`）に Front Door Profiles チェックボックスが1つ
+
+**結果**: [ ] 成功 / [ ] 失敗
+
+---
+
+### テストケース 3.6.5: Application Gatewayカテゴリの表示
+
+**期待結果**: Application Gatewayカテゴリ（data-testid: `category-application gateway`）に Application Gateways チェックボックスが1つ
+
+**結果**: [ ] 成功 / [ ] 失敗
+
+---
+
+### テストケース 3.6.6: Event Hubカテゴリの表示
+
+**期待結果**: Event Hubカテゴリ（data-testid: `category-event hub`）に Event Hub Namespaces チェックボックスが1つ
+
+**結果**: [ ] 成功 / [ ] 失敗
+
+---
+
 ## テスト結果サマリー
 
 ### 3.1 プロバイダー選択テスト
@@ -604,6 +764,27 @@ Claudeに以下のように指示してください：
 - [ ] 3.4.4 スキャン完了時の自動遷移
 - [ ] 3.4.5 スキャン失敗時のエラー表示
 - [ ] 3.4.6 スキャン中のボタン無効化
+
+### 3.5 AWS新リソースカテゴリのスキャン対象テスト
+- [ ] 3.5.1 ECSカテゴリ（Clusters, Services, Task Definitions）
+- [ ] 3.5.2 EKSカテゴリ（Clusters, Node Groups）
+- [ ] 3.5.3 Secrets Managerカテゴリ（Secrets）
+- [ ] 3.5.4 SQSカテゴリ（Queues）
+- [ ] 3.5.5 Route53カテゴリ（Hosted Zones, Records）
+- [ ] 3.5.6 KMSカテゴリ（Keys, Aliases）
+- [ ] 3.5.7 CloudFrontカテゴリ（Distributions）
+- [ ] 3.5.8 API Gatewayカテゴリ（REST APIs, HTTP APIs）
+- [ ] 3.5.9 WAFv2カテゴリ（Web ACLs, Rule Groups）
+- [ ] 3.5.10 EventBridgeカテゴリ（Rules, Targets）
+- [ ] 3.5.11 すべて選択で新カテゴリも全チェック
+
+### 3.6 Azure新リソースカテゴリのスキャン対象テスト
+- [ ] 3.6.1 AKSカテゴリ（AKS Clusters）
+- [ ] 3.6.2 Cosmos DBカテゴリ（Accounts, Databases）
+- [ ] 3.6.3 Key Vaultカテゴリ（Key Vaults）
+- [ ] 3.6.4 Front Doorカテゴリ（Profiles）
+- [ ] 3.6.5 Application Gatewayカテゴリ（Application Gateways）
+- [ ] 3.6.6 Event Hubカテゴリ（Namespaces）
 
 ---
 

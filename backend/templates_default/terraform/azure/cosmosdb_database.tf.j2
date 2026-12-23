@@ -1,0 +1,9 @@
+resource "azurerm_cosmosdb_sql_database" "{{ resource_name }}" {
+  name                = "{{ database.name }}"
+{% if database.account_name %}
+  account_name        = "{{ database.account_name }}"
+{% endif %}
+{% if database.resource_group %}
+  resource_group_name = "{{ database.resource_group }}"
+{% endif %}
+}

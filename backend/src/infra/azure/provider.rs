@@ -69,6 +69,47 @@ impl CloudProviderScanner for AzureProvider {
                 template_path: "azure/function_app.tf.j2",
                 provider: "azure",
             },
+            // AKS
+            ResourceTemplate {
+                resource_type: "aks_clusters",
+                template_path: "azure/aks_cluster.tf.j2",
+                provider: "azure",
+            },
+            // Cosmos DB
+            ResourceTemplate {
+                resource_type: "cosmosdb_accounts",
+                template_path: "azure/cosmosdb_account.tf.j2",
+                provider: "azure",
+            },
+            ResourceTemplate {
+                resource_type: "cosmosdb_databases",
+                template_path: "azure/cosmosdb_database.tf.j2",
+                provider: "azure",
+            },
+            // Key Vault
+            ResourceTemplate {
+                resource_type: "key_vaults",
+                template_path: "azure/key_vault.tf.j2",
+                provider: "azure",
+            },
+            // Front Door
+            ResourceTemplate {
+                resource_type: "frontdoor_profiles",
+                template_path: "azure/frontdoor_profile.tf.j2",
+                provider: "azure",
+            },
+            // Application Gateway
+            ResourceTemplate {
+                resource_type: "application_gateways",
+                template_path: "azure/application_gateway.tf.j2",
+                provider: "azure",
+            },
+            // Event Hub
+            ResourceTemplate {
+                resource_type: "eventhub_namespaces",
+                template_path: "azure/eventhub_namespace.tf.j2",
+                provider: "azure",
+            },
         ]
     }
 

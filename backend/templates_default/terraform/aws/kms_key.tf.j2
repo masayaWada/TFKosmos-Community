@@ -1,0 +1,22 @@
+resource "aws_kms_key" "{{ resource_name }}" {
+{% if key.description %}
+  description = "{{ key.description }}"
+{% endif %}
+{% if key.key_usage %}
+  key_usage = "{{ key.key_usage }}"
+{% endif %}
+{% if key.customer_master_key_spec %}
+  customer_master_key_spec = "{{ key.customer_master_key_spec }}"
+{% endif %}
+{% if key.key_state == "Disabled" %}
+  is_enabled = false
+{% endif %}
+{% if key.tags %}
+
+  tags = {
+{% for k in key.tags %}
+    "{{ k }}" = "{{ key.tags[k] }}"
+{% endfor %}
+  }
+{% endif %}
+}

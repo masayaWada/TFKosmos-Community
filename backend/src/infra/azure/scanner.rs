@@ -791,6 +791,156 @@ impl<C: AzureClientOps> AzureIamScanner<C> {
         results.insert("app_services".to_string(), Value::Array(app_services));
         results.insert("function_apps".to_string(), Value::Array(function_apps));
 
+        // Phase 2 リソース: AKS, Cosmos DB, Key Vault, Front Door, App Gateway, Event Hub を並列実行
+        let has_aks = self
+            .config
+            .scan_targets
+            .get("aks_clusters")
+            .copied()
+            .unwrap_or(false);
+        let has_cosmosdb_accounts = self
+            .config
+            .scan_targets
+            .get("cosmosdb_accounts")
+            .copied()
+            .unwrap_or(false);
+        let has_cosmosdb_databases = self
+            .config
+            .scan_targets
+            .get("cosmosdb_databases")
+            .copied()
+            .unwrap_or(false);
+        let has_key_vaults = self
+            .config
+            .scan_targets
+            .get("key_vaults")
+            .copied()
+            .unwrap_or(false);
+        let has_frontdoor = self
+            .config
+            .scan_targets
+            .get("frontdoor_profiles")
+            .copied()
+            .unwrap_or(false);
+        let has_appgw = self
+            .config
+            .scan_targets
+            .get("application_gateways")
+            .copied()
+            .unwrap_or(false);
+        let has_eventhub = self
+            .config
+            .scan_targets
+            .get("eventhub_namespaces")
+            .copied()
+            .unwrap_or(false);
+
+        let has_phase2 = has_aks
+            || has_cosmosdb_accounts
+            || has_cosmosdb_databases
+            || has_key_vaults
+            || has_frontdoor
+            || has_appgw
+            || has_eventhub;
+
+        if has_phase2 {
+            let cb5 = callback.clone();
+
+            let aks_future = async {
+                if !has_aks {
+                    return Ok::<_, anyhow::Error>(Vec::new());
+                }
+                Ok(self.scan_aks_clusters().await.unwrap_or_default())
+            };
+
+            let cosmosdb_accounts_future = async {
+                if !has_cosmosdb_accounts {
+                    return Ok::<_, anyhow::Error>(Vec::new());
+                }
+                Ok(self.scan_cosmosdb_accounts().await.unwrap_or_default())
+            };
+
+            let cosmosdb_databases_future = async {
+                if !has_cosmosdb_databases {
+                    return Ok::<_, anyhow::Error>(Vec::new());
+                }
+                Ok(self.scan_cosmosdb_databases().await.unwrap_or_default())
+            };
+
+            let key_vaults_future = async {
+                if !has_key_vaults {
+                    return Ok::<_, anyhow::Error>(Vec::new());
+                }
+                Ok(self.scan_key_vaults().await.unwrap_or_default())
+            };
+
+            let frontdoor_future = async {
+                if !has_frontdoor {
+                    return Ok::<_, anyhow::Error>(Vec::new());
+                }
+                Ok(self.scan_frontdoor_profiles().await.unwrap_or_default())
+            };
+
+            let appgw_future = async {
+                if !has_appgw {
+                    return Ok::<_, anyhow::Error>(Vec::new());
+                }
+                Ok(self.scan_application_gateways().await.unwrap_or_default())
+            };
+
+            let eventhub_future = async {
+                if !has_eventhub {
+                    return Ok::<_, anyhow::Error>(Vec::new());
+                }
+                Ok(self.scan_eventhub_namespaces().await.unwrap_or_default())
+            };
+
+            cb5(91, "Phase 2リソースのスキャン中...".to_string());
+
+            let (
+                aks_clusters,
+                cosmosdb_accounts,
+                cosmosdb_databases,
+                key_vaults,
+                frontdoor_profiles,
+                application_gateways,
+                eventhub_namespaces,
+            ) = tokio::try_join!(
+                aks_future,
+                cosmosdb_accounts_future,
+                cosmosdb_databases_future,
+                key_vaults_future,
+                frontdoor_future,
+                appgw_future,
+                eventhub_future,
+            )?;
+
+            results.insert("aks_clusters".to_string(), Value::Array(aks_clusters));
+            results.insert(
+                "cosmosdb_accounts".to_string(),
+                Value::Array(cosmosdb_accounts),
+            );
+            results.insert(
+                "cosmosdb_databases".to_string(),
+                Value::Array(cosmosdb_databases),
+            );
+            results.insert("key_vaults".to_string(), Value::Array(key_vaults));
+            results.insert(
+                "frontdoor_profiles".to_string(),
+                Value::Array(frontdoor_profiles),
+            );
+            results.insert(
+                "application_gateways".to_string(),
+                Value::Array(application_gateways),
+            );
+            results.insert(
+                "eventhub_namespaces".to_string(),
+                Value::Array(eventhub_namespaces),
+            );
+
+            cb5(98, "Phase 2リソースのスキャン完了".to_string());
+        }
+
         info!(
             elapsed_ms = scan_start.elapsed().as_millis(),
             "Azureスキャン完了"
@@ -926,6 +1076,535 @@ impl<C: AzureClientOps> AzureIamScanner<C> {
         info!(count = result.len(), "Azure Function Appsスキャン完了");
         Ok(result)
     }
+
+    /// AKS クラスターをスキャン
+    async fn scan_aks_clusters(&self) -> Result<Vec<Value>> {
+        info!("Azure AKSクラスタースキャン開始");
+        let subscription_id = self.config.subscription_id.as_deref().unwrap_or("");
+
+        let output = self
+            .client
+            .execute_az_command(vec![
+                "aks".to_string(),
+                "list".to_string(),
+                "--subscription".to_string(),
+                subscription_id.to_string(),
+                "--output".to_string(),
+                "json".to_string(),
+            ])
+            .await?;
+
+        let items = output.as_array().cloned().unwrap_or_default();
+        let name_prefix = self.config.filters.get("name_prefix").cloned();
+        let result: Vec<Value> = items
+            .into_iter()
+            .filter(|item| {
+                if let Some(ref prefix) = name_prefix {
+                    if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                        return name.starts_with(prefix.as_str());
+                    }
+                    return false;
+                }
+                true
+            })
+            .map(|item| {
+                let mut j = serde_json::Map::new();
+                if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                    j.insert("name".to_string(), Value::String(name.to_string()));
+                }
+                if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                    j.insert("id".to_string(), Value::String(id.to_string()));
+                }
+                if let Some(rg) = item.get("resourceGroup").and_then(|v| v.as_str()) {
+                    j.insert("resource_group".to_string(), Value::String(rg.to_string()));
+                }
+                if let Some(loc) = item.get("location").and_then(|v| v.as_str()) {
+                    j.insert("location".to_string(), Value::String(loc.to_string()));
+                }
+                if let Some(ver) = item.get("kubernetesVersion").and_then(|v| v.as_str()) {
+                    j.insert(
+                        "kubernetes_version".to_string(),
+                        Value::String(ver.to_string()),
+                    );
+                }
+                if let Some(dns) = item.get("dnsPrefix").and_then(|v| v.as_str()) {
+                    j.insert("dns_prefix".to_string(), Value::String(dns.to_string()));
+                }
+                if let Some(nrg) = item.get("nodeResourceGroup").and_then(|v| v.as_str()) {
+                    j.insert(
+                        "node_resource_group".to_string(),
+                        Value::String(nrg.to_string()),
+                    );
+                }
+                if let Some(pools) = item.get("agentPoolProfiles") {
+                    j.insert("agent_pool_profiles".to_string(), pools.clone());
+                }
+                if let Some(tags) = item.get("tags") {
+                    j.insert("tags".to_string(), tags.clone());
+                }
+                Value::Object(j)
+            })
+            .collect();
+
+        info!(count = result.len(), "Azure AKSクラスタースキャン完了");
+        Ok(result)
+    }
+
+    /// Cosmos DB アカウントをスキャン
+    async fn scan_cosmosdb_accounts(&self) -> Result<Vec<Value>> {
+        info!("Azure Cosmos DBアカウントスキャン開始");
+        let subscription_id = self.config.subscription_id.as_deref().unwrap_or("");
+
+        let output = self
+            .client
+            .execute_az_command(vec![
+                "cosmosdb".to_string(),
+                "list".to_string(),
+                "--subscription".to_string(),
+                subscription_id.to_string(),
+                "--output".to_string(),
+                "json".to_string(),
+            ])
+            .await?;
+
+        let items = output.as_array().cloned().unwrap_or_default();
+        let name_prefix = self.config.filters.get("name_prefix").cloned();
+        let result: Vec<Value> = items
+            .into_iter()
+            .filter(|item| {
+                if let Some(ref prefix) = name_prefix {
+                    if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                        return name.starts_with(prefix.as_str());
+                    }
+                    return false;
+                }
+                true
+            })
+            .map(|item| {
+                let mut j = serde_json::Map::new();
+                if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                    j.insert("name".to_string(), Value::String(name.to_string()));
+                }
+                if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                    j.insert("id".to_string(), Value::String(id.to_string()));
+                }
+                if let Some(rg) = item.get("resourceGroup").and_then(|v| v.as_str()) {
+                    j.insert("resource_group".to_string(), Value::String(rg.to_string()));
+                }
+                if let Some(loc) = item.get("location").and_then(|v| v.as_str()) {
+                    j.insert("location".to_string(), Value::String(loc.to_string()));
+                }
+                if let Some(kind) = item.get("kind").and_then(|v| v.as_str()) {
+                    j.insert("kind".to_string(), Value::String(kind.to_string()));
+                }
+                if let Some(offer) = item
+                    .get("databaseAccountOfferType")
+                    .and_then(|v| v.as_str())
+                {
+                    j.insert(
+                        "database_account_offer_type".to_string(),
+                        Value::String(offer.to_string()),
+                    );
+                }
+                if let Some(cp) = item.get("consistencyPolicy") {
+                    if let Some(level) = cp.get("defaultConsistencyLevel").and_then(|v| v.as_str())
+                    {
+                        j.insert(
+                            "consistency_level".to_string(),
+                            Value::String(level.to_string()),
+                        );
+                    }
+                }
+                if let Some(failover) = item
+                    .get("enableAutomaticFailover")
+                    .and_then(|v| v.as_bool())
+                {
+                    j.insert(
+                        "enable_automatic_failover".to_string(),
+                        Value::Bool(failover),
+                    );
+                }
+                if let Some(tags) = item.get("tags") {
+                    j.insert("tags".to_string(), tags.clone());
+                }
+                Value::Object(j)
+            })
+            .collect();
+
+        info!(
+            count = result.len(),
+            "Azure Cosmos DBアカウントスキャン完了"
+        );
+        Ok(result)
+    }
+
+    /// Cosmos DB SQL データベースをスキャン（アカウントごとにイテレーション）
+    async fn scan_cosmosdb_databases(&self) -> Result<Vec<Value>> {
+        info!("Azure Cosmos DB SQLデータベーススキャン開始");
+
+        // まずアカウント一覧を取得
+        let subscription_id = self.config.subscription_id.as_deref().unwrap_or("");
+        let accounts_output = self
+            .client
+            .execute_az_command(vec![
+                "cosmosdb".to_string(),
+                "list".to_string(),
+                "--subscription".to_string(),
+                subscription_id.to_string(),
+                "--output".to_string(),
+                "json".to_string(),
+            ])
+            .await?;
+
+        let accounts = accounts_output.as_array().cloned().unwrap_or_default();
+        let mut all_databases: Vec<Value> = Vec::new();
+
+        for account in &accounts {
+            let account_name = match account.get("name").and_then(|v| v.as_str()) {
+                Some(name) => name.to_string(),
+                None => continue,
+            };
+            let resource_group = match account.get("resourceGroup").and_then(|v| v.as_str()) {
+                Some(rg) => rg.to_string(),
+                None => continue,
+            };
+
+            let db_output = self
+                .client
+                .execute_az_command(vec![
+                    "cosmosdb".to_string(),
+                    "sql".to_string(),
+                    "database".to_string(),
+                    "list".to_string(),
+                    "--account-name".to_string(),
+                    account_name.clone(),
+                    "--resource-group".to_string(),
+                    resource_group.clone(),
+                    "--output".to_string(),
+                    "json".to_string(),
+                ])
+                .await;
+
+            let databases = match db_output {
+                Ok(output) => output.as_array().cloned().unwrap_or_default(),
+                Err(e) => {
+                    warn!(
+                        account = %account_name,
+                        error = %e,
+                        "Cosmos DB SQLデータベースの取得に失敗"
+                    );
+                    continue;
+                }
+            };
+
+            for db in databases {
+                let mut j = serde_json::Map::new();
+                if let Some(name) = db
+                    .get("name")
+                    .or_else(|| db.get("resource").and_then(|r| r.get("id")))
+                    .and_then(|v| v.as_str())
+                {
+                    j.insert("name".to_string(), Value::String(name.to_string()));
+                }
+                if let Some(id) = db.get("id").and_then(|v| v.as_str()) {
+                    j.insert("id".to_string(), Value::String(id.to_string()));
+                }
+                j.insert(
+                    "resource_group".to_string(),
+                    Value::String(resource_group.clone()),
+                );
+                j.insert(
+                    "account_name".to_string(),
+                    Value::String(account_name.clone()),
+                );
+                all_databases.push(Value::Object(j));
+            }
+        }
+
+        info!(
+            count = all_databases.len(),
+            "Azure Cosmos DB SQLデータベーススキャン完了"
+        );
+        Ok(all_databases)
+    }
+
+    /// Key Vault をスキャン
+    async fn scan_key_vaults(&self) -> Result<Vec<Value>> {
+        info!("Azure Key Vaultスキャン開始");
+        let subscription_id = self.config.subscription_id.as_deref().unwrap_or("");
+
+        let output = self
+            .client
+            .execute_az_command(vec![
+                "keyvault".to_string(),
+                "list".to_string(),
+                "--subscription".to_string(),
+                subscription_id.to_string(),
+                "--output".to_string(),
+                "json".to_string(),
+            ])
+            .await?;
+
+        let items = output.as_array().cloned().unwrap_or_default();
+        let name_prefix = self.config.filters.get("name_prefix").cloned();
+        let result: Vec<Value> = items
+            .into_iter()
+            .filter(|item| {
+                if let Some(ref prefix) = name_prefix {
+                    if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                        return name.starts_with(prefix.as_str());
+                    }
+                    return false;
+                }
+                true
+            })
+            .map(|item| {
+                let mut j = serde_json::Map::new();
+                if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                    j.insert("name".to_string(), Value::String(name.to_string()));
+                }
+                if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                    j.insert("id".to_string(), Value::String(id.to_string()));
+                }
+                if let Some(rg) = item.get("resourceGroup").and_then(|v| v.as_str()) {
+                    j.insert("resource_group".to_string(), Value::String(rg.to_string()));
+                }
+                if let Some(loc) = item.get("location").and_then(|v| v.as_str()) {
+                    j.insert("location".to_string(), Value::String(loc.to_string()));
+                }
+                if let Some(props) = item.get("properties") {
+                    if let Some(tid) = props.get("tenantId").and_then(|v| v.as_str()) {
+                        j.insert("tenant_id".to_string(), Value::String(tid.to_string()));
+                    }
+                    if let Some(sku) = props.get("sku") {
+                        if let Some(sku_name) = sku.get("name").and_then(|v| v.as_str()) {
+                            j.insert("sku_name".to_string(), Value::String(sku_name.to_string()));
+                        }
+                    }
+                    if let Some(sd) = props.get("enableSoftDelete").and_then(|v| v.as_bool()) {
+                        j.insert("soft_delete_enabled".to_string(), Value::Bool(sd));
+                    }
+                    if let Some(pp) = props.get("enablePurgeProtection").and_then(|v| v.as_bool()) {
+                        j.insert("purge_protection_enabled".to_string(), Value::Bool(pp));
+                    }
+                }
+                if let Some(tags) = item.get("tags") {
+                    j.insert("tags".to_string(), tags.clone());
+                }
+                Value::Object(j)
+            })
+            .collect();
+
+        info!(count = result.len(), "Azure Key Vaultスキャン完了");
+        Ok(result)
+    }
+
+    /// Front Door プロファイルをスキャン
+    async fn scan_frontdoor_profiles(&self) -> Result<Vec<Value>> {
+        info!("Azure Front Doorプロファイルスキャン開始");
+        let subscription_id = self.config.subscription_id.as_deref().unwrap_or("");
+
+        let output = self
+            .client
+            .execute_az_command(vec![
+                "afd".to_string(),
+                "profile".to_string(),
+                "list".to_string(),
+                "--subscription".to_string(),
+                subscription_id.to_string(),
+                "--output".to_string(),
+                "json".to_string(),
+            ])
+            .await?;
+
+        let items = output.as_array().cloned().unwrap_or_default();
+        let name_prefix = self.config.filters.get("name_prefix").cloned();
+        let result: Vec<Value> = items
+            .into_iter()
+            .filter(|item| {
+                if let Some(ref prefix) = name_prefix {
+                    if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                        return name.starts_with(prefix.as_str());
+                    }
+                    return false;
+                }
+                true
+            })
+            .map(|item| {
+                let mut j = serde_json::Map::new();
+                if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                    j.insert("name".to_string(), Value::String(name.to_string()));
+                }
+                if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                    j.insert("id".to_string(), Value::String(id.to_string()));
+                }
+                if let Some(rg) = item.get("resourceGroup").and_then(|v| v.as_str()) {
+                    j.insert("resource_group".to_string(), Value::String(rg.to_string()));
+                }
+                if let Some(loc) = item.get("location").and_then(|v| v.as_str()) {
+                    j.insert("location".to_string(), Value::String(loc.to_string()));
+                }
+                if let Some(sku) = item.get("sku") {
+                    if let Some(sku_name) = sku.get("name").and_then(|v| v.as_str()) {
+                        j.insert("sku_name".to_string(), Value::String(sku_name.to_string()));
+                    }
+                }
+                if let Some(tags) = item.get("tags") {
+                    j.insert("tags".to_string(), tags.clone());
+                }
+                Value::Object(j)
+            })
+            .collect();
+
+        info!(
+            count = result.len(),
+            "Azure Front Doorプロファイルスキャン完了"
+        );
+        Ok(result)
+    }
+
+    /// Application Gateway をスキャン
+    async fn scan_application_gateways(&self) -> Result<Vec<Value>> {
+        info!("Azure Application Gatewayスキャン開始");
+        let subscription_id = self.config.subscription_id.as_deref().unwrap_or("");
+
+        let output = self
+            .client
+            .execute_az_command(vec![
+                "network".to_string(),
+                "application-gateway".to_string(),
+                "list".to_string(),
+                "--subscription".to_string(),
+                subscription_id.to_string(),
+                "--output".to_string(),
+                "json".to_string(),
+            ])
+            .await?;
+
+        let items = output.as_array().cloned().unwrap_or_default();
+        let name_prefix = self.config.filters.get("name_prefix").cloned();
+        let result: Vec<Value> = items
+            .into_iter()
+            .filter(|item| {
+                if let Some(ref prefix) = name_prefix {
+                    if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                        return name.starts_with(prefix.as_str());
+                    }
+                    return false;
+                }
+                true
+            })
+            .map(|item| {
+                let mut j = serde_json::Map::new();
+                if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                    j.insert("name".to_string(), Value::String(name.to_string()));
+                }
+                if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                    j.insert("id".to_string(), Value::String(id.to_string()));
+                }
+                if let Some(rg) = item.get("resourceGroup").and_then(|v| v.as_str()) {
+                    j.insert("resource_group".to_string(), Value::String(rg.to_string()));
+                }
+                if let Some(loc) = item.get("location").and_then(|v| v.as_str()) {
+                    j.insert("location".to_string(), Value::String(loc.to_string()));
+                }
+                if let Some(sku) = item.get("sku") {
+                    if let Some(sku_name) = sku.get("name").and_then(|v| v.as_str()) {
+                        j.insert("sku_name".to_string(), Value::String(sku_name.to_string()));
+                    }
+                    if let Some(sku_tier) = sku.get("tier").and_then(|v| v.as_str()) {
+                        j.insert("sku_tier".to_string(), Value::String(sku_tier.to_string()));
+                    }
+                    if let Some(cap) = sku.get("capacity").and_then(|v| v.as_u64()) {
+                        j.insert(
+                            "sku_capacity".to_string(),
+                            Value::Number(serde_json::Number::from(cap)),
+                        );
+                    }
+                }
+                if let Some(tags) = item.get("tags") {
+                    j.insert("tags".to_string(), tags.clone());
+                }
+                Value::Object(j)
+            })
+            .collect();
+
+        info!(
+            count = result.len(),
+            "Azure Application Gatewayスキャン完了"
+        );
+        Ok(result)
+    }
+
+    /// Event Hub Namespace をスキャン
+    async fn scan_eventhub_namespaces(&self) -> Result<Vec<Value>> {
+        info!("Azure Event Hub Namespaceスキャン開始");
+        let subscription_id = self.config.subscription_id.as_deref().unwrap_or("");
+
+        let output = self
+            .client
+            .execute_az_command(vec![
+                "eventhubs".to_string(),
+                "namespace".to_string(),
+                "list".to_string(),
+                "--subscription".to_string(),
+                subscription_id.to_string(),
+                "--output".to_string(),
+                "json".to_string(),
+            ])
+            .await?;
+
+        let items = output.as_array().cloned().unwrap_or_default();
+        let name_prefix = self.config.filters.get("name_prefix").cloned();
+        let result: Vec<Value> = items
+            .into_iter()
+            .filter(|item| {
+                if let Some(ref prefix) = name_prefix {
+                    if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                        return name.starts_with(prefix.as_str());
+                    }
+                    return false;
+                }
+                true
+            })
+            .map(|item| {
+                let mut j = serde_json::Map::new();
+                if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                    j.insert("name".to_string(), Value::String(name.to_string()));
+                }
+                if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                    j.insert("id".to_string(), Value::String(id.to_string()));
+                }
+                if let Some(rg) = item.get("resourceGroup").and_then(|v| v.as_str()) {
+                    j.insert("resource_group".to_string(), Value::String(rg.to_string()));
+                }
+                if let Some(loc) = item.get("location").and_then(|v| v.as_str()) {
+                    j.insert("location".to_string(), Value::String(loc.to_string()));
+                }
+                if let Some(sku) = item.get("sku") {
+                    if let Some(sku_name) = sku.get("name").and_then(|v| v.as_str()) {
+                        j.insert("sku".to_string(), Value::String(sku_name.to_string()));
+                    }
+                    if let Some(cap) = sku.get("capacity").and_then(|v| v.as_u64()) {
+                        j.insert(
+                            "capacity".to_string(),
+                            Value::Number(serde_json::Number::from(cap)),
+                        );
+                    }
+                }
+                if let Some(tags) = item.get("tags") {
+                    j.insert("tags".to_string(), tags.clone());
+                }
+                Value::Object(j)
+            })
+            .collect();
+
+        info!(
+            count = result.len(),
+            "Azure Event Hub Namespaceスキャン完了"
+        );
+        Ok(result)
+    }
 }
 
 #[cfg(test)]
@@ -955,6 +1634,7 @@ mod tests {
             scan_targets,
             filters: HashMap::new(),
             include_tags: true,
+            multi_account: None,
         }
     }
 

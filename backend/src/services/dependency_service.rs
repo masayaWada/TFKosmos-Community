@@ -274,6 +274,124 @@ impl DependencyService {
         nodes.retain(|n| reachable.contains(&n.id));
         edges.retain(|e| reachable.contains(&e.source) && reachable.contains(&e.target));
     }
+
+    /// 複数アカウントのスキャンデータからクロスアカウント依存関係を検出する
+    ///
+    /// IAM ロールの Trust Policy（AssumeRolePolicy）内の Principal.AWS に
+    /// 他アカウントの ARN が含まれるケースを検出する。
+    #[cfg(feature = "multi-account")]
+    #[allow(dead_code)]
+    pub fn detect_cross_account_dependencies(
+        account_data: &[(String, String, &Value)], // (account_id, account_name, scan_data)
+    ) -> Vec<CrossAccountDependency> {
+        let account_ids: HashSet<&str> =
+            account_data.iter().map(|(id, _, _)| id.as_str()).collect();
+        let mut dependencies = Vec::new();
+
+        for (source_account_id, source_account_name, scan_data) in account_data {
+            let roles = scan_data["roles"].as_array();
+            if let Some(roles) = roles {
+                for role in roles {
+                    let role_name = role["role_name"].as_str().unwrap_or_default();
+                    let trust_policy_str =
+                        role["assume_role_policy_document"].as_str().unwrap_or("{}");
+
+                    // Trust Policy JSON をパース
+                    let trust_policy: Value =
+                        serde_json::from_str(trust_policy_str).unwrap_or_default();
+
+                    let statements = trust_policy["Statement"].as_array();
+                    if let Some(statements) = statements {
+                        for statement in statements {
+                            let principals = Self::extract_aws_principals(statement);
+                            for principal_arn in principals {
+                                // ARN からアカウントIDを抽出
+                                if let Some(target_account_id) =
+                                    Self::extract_account_id_from_arn(&principal_arn)
+                                {
+                                    // 自分自身のアカウントは除外、既知のアカウントのみ対象
+                                    if target_account_id != *source_account_id
+                                        && account_ids.contains(target_account_id.as_str())
+                                    {
+                                        let target_name = account_data
+                                            .iter()
+                                            .find(|(id, _, _)| id == &target_account_id)
+                                            .map(|(_, name, _)| name.clone())
+                                            .unwrap_or_default();
+
+                                        dependencies.push(CrossAccountDependency {
+                                            source_account_id: source_account_id.clone(),
+                                            source_account_name: source_account_name.clone(),
+                                            target_account_id: target_account_id.clone(),
+                                            target_account_name: target_name,
+                                            resource_type: "iam_role".to_string(),
+                                            resource_name: role_name.to_string(),
+                                            dependency_type: "trust_policy".to_string(),
+                                            principal_arn,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        dependencies
+    }
+
+    /// IAM Trust Policy Statement から AWS Principal ARN を抽出
+    #[cfg(feature = "multi-account")]
+    #[allow(dead_code)]
+    fn extract_aws_principals(statement: &Value) -> Vec<String> {
+        let mut arns = Vec::new();
+        let principal = &statement["Principal"];
+
+        // Principal.AWS が文字列の場合
+        if let Some(arn) = principal["AWS"].as_str() {
+            arns.push(arn.to_string());
+        }
+
+        // Principal.AWS が配列の場合
+        if let Some(arr) = principal["AWS"].as_array() {
+            for item in arr {
+                if let Some(arn) = item.as_str() {
+                    arns.push(arn.to_string());
+                }
+            }
+        }
+
+        // Principal が直接文字列（"*" 等）の場合は無視
+        arns
+    }
+
+    /// ARN からアカウントIDを抽出（例: arn:aws:iam::123456789012:role/Name → 123456789012）
+    #[cfg(feature = "multi-account")]
+    #[allow(dead_code)]
+    fn extract_account_id_from_arn(arn: &str) -> Option<String> {
+        let parts: Vec<&str> = arn.split(':').collect();
+        if parts.len() >= 5 && !parts[4].is_empty() {
+            Some(parts[4].to_string())
+        } else {
+            None
+        }
+    }
+}
+
+/// クロスアカウント依存関係
+#[cfg(feature = "multi-account")]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[allow(dead_code)]
+pub struct CrossAccountDependency {
+    pub source_account_id: String,
+    pub source_account_name: String,
+    pub target_account_id: String,
+    pub target_account_name: String,
+    pub resource_type: String,
+    pub resource_name: String,
+    pub dependency_type: String,
+    pub principal_arn: String,
 }
 
 #[cfg(test)]
@@ -651,5 +769,118 @@ mod tests {
         let result = DependencyService::extract_aws_dependencies(&scan_data, None).unwrap();
         // It still processes the data based on field presence regardless of provider
         assert_eq!(result.nodes.len(), 1);
+    }
+
+    // --- クロスアカウント依存関係テスト ---
+
+    #[cfg(feature = "multi-account")]
+    #[test]
+    fn test_cross_account_dependency_detection() {
+        let account1_data = json!({
+            "provider": "aws",
+            "roles": [
+                {
+                    "role_name": "cross-account-role",
+                    "assume_role_policy_document": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::222222222222:root\"},\"Action\":\"sts:AssumeRole\"}]}"
+                }
+            ]
+        });
+        let account2_data = json!({
+            "provider": "aws",
+            "roles": []
+        });
+
+        let account_data = vec![
+            (
+                "111111111111".to_string(),
+                "Account1".to_string(),
+                &account1_data,
+            ),
+            (
+                "222222222222".to_string(),
+                "Account2".to_string(),
+                &account2_data,
+            ),
+        ];
+
+        let deps = DependencyService::detect_cross_account_dependencies(&account_data);
+        assert_eq!(deps.len(), 1);
+        assert_eq!(deps[0].source_account_id, "111111111111");
+        assert_eq!(deps[0].target_account_id, "222222222222");
+        assert_eq!(deps[0].resource_name, "cross-account-role");
+        assert_eq!(deps[0].dependency_type, "trust_policy");
+    }
+
+    #[cfg(feature = "multi-account")]
+    #[test]
+    fn test_cross_account_no_dependencies() {
+        let account1_data = json!({
+            "provider": "aws",
+            "roles": [
+                {
+                    "role_name": "lambda-role",
+                    "assume_role_policy_document": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}"
+                }
+            ]
+        });
+
+        let account_data = vec![(
+            "111111111111".to_string(),
+            "Account1".to_string(),
+            &account1_data,
+        )];
+
+        let deps = DependencyService::detect_cross_account_dependencies(&account_data);
+        assert!(deps.is_empty());
+    }
+
+    #[cfg(feature = "multi-account")]
+    #[test]
+    fn test_cross_account_multiple_principals() {
+        let account1_data = json!({
+            "provider": "aws",
+            "roles": [
+                {
+                    "role_name": "multi-trust-role",
+                    "assume_role_policy_document": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":[\"arn:aws:iam::222222222222:root\",\"arn:aws:iam::333333333333:role/deployer\"]},\"Action\":\"sts:AssumeRole\"}]}"
+                }
+            ]
+        });
+        let account2_data = json!({"provider": "aws", "roles": []});
+        let account3_data = json!({"provider": "aws", "roles": []});
+
+        let account_data = vec![
+            (
+                "111111111111".to_string(),
+                "Account1".to_string(),
+                &account1_data,
+            ),
+            (
+                "222222222222".to_string(),
+                "Account2".to_string(),
+                &account2_data,
+            ),
+            (
+                "333333333333".to_string(),
+                "Account3".to_string(),
+                &account3_data,
+            ),
+        ];
+
+        let deps = DependencyService::detect_cross_account_dependencies(&account_data);
+        assert_eq!(deps.len(), 2);
+    }
+
+    #[cfg(feature = "multi-account")]
+    #[test]
+    fn test_extract_account_id_from_arn() {
+        assert_eq!(
+            DependencyService::extract_account_id_from_arn("arn:aws:iam::123456789012:role/Name"),
+            Some("123456789012".to_string())
+        );
+        assert_eq!(
+            DependencyService::extract_account_id_from_arn("not-an-arn"),
+            None
+        );
     }
 }

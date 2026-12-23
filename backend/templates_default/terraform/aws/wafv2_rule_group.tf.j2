@@ -1,0 +1,26 @@
+resource "aws_wafv2_rule_group" "{{ resource_name }}" {
+  name     = "{{ rule_group.name }}"
+  scope    = "{{ rule_group.scope }}"
+{% if rule_group.capacity %}
+  capacity = {{ rule_group.capacity }}
+{% else %}
+  capacity = 10
+{% endif %}
+{% if rule_group.description %}
+  description = "{{ rule_group.description }}"
+{% endif %}
+
+  visibility_config {
+    cloudwatch_metrics_enabled = true
+    metric_name                = "{{ rule_group.name }}"
+    sampled_requests_enabled   = true
+  }
+{% if rule_group.tags %}
+
+  tags = {
+{% for key in rule_group.tags %}
+    "{{ key }}" = "{{ rule_group.tags[key] }}"
+{% endfor %}
+  }
+{% endif %}
+}

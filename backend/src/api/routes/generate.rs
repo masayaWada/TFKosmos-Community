@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -7,7 +8,7 @@ use axum::{
 };
 use serde_json::Value;
 use std::sync::Arc;
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::api::error::ApiError;
 use crate::models::GenerationResponse;
@@ -16,14 +17,24 @@ use crate::services::validation_service::ValidationService;
 use crate::services::zip_service::ZipService;
 
 pub fn router(service: Arc<GenerationService>) -> Router {
-    Router::new()
+    #[allow(unused_mut)]
+    let mut r = Router::new()
         .route("/terraform", post(generate_terraform))
         .route("/terraform/check", get(check_terraform))
-        .route("/:generation_id/download", get(download_generated_files))
-        .route("/:generation_id/validate", post(validate_generation))
-        .route("/:generation_id/format/check", get(check_format))
-        .route("/:generation_id/format", post(format_code))
-        .with_state(service)
+        .route("/{generation_id}/download", get(download_generated_files))
+        .route("/{generation_id}/validate", post(validate_generation))
+        .route("/{generation_id}/format/check", get(check_format))
+        .route("/{generation_id}/format", post(format_code));
+
+    #[cfg(feature = "multi-account")]
+    {
+        r = r.route(
+            "/terraform/organization",
+            post(generate_terraform_organization),
+        );
+    }
+
+    r.with_state(service)
 }
 
 #[derive(serde::Deserialize)]
@@ -76,9 +87,9 @@ async fn generate_terraform(
         }
         Err(e) => {
             let error_msg = e.to_string();
-            warn!(error = %error_msg, "Generation failed");
+            error!(scan_id = %request.scan_id, error = %error_msg, "Generation failed");
 
-            // Log error chain for debugging
+            // Log full error chain for debugging
             let mut error_chain = Vec::new();
             let mut current_error: &dyn std::error::Error = e.as_ref();
             error_chain.push(current_error.to_string());
@@ -86,7 +97,13 @@ async fn generate_terraform(
                 error_chain.push(source.to_string());
                 current_error = source;
             }
-            debug!(error_chain = ?error_chain, "Error chain");
+            error!(scan_id = %request.scan_id, error_chain = ?error_chain, "Error chain details");
+
+            // Log backtrace if available
+            let backtrace = format!("{:?}", e);
+            if backtrace != error_msg {
+                error!(scan_id = %request.scan_id, backtrace = %backtrace, "Full error context");
+            }
 
             Err(ApiError::Internal(error_msg))
         }
@@ -123,15 +140,24 @@ async fn download_generated_files(
                 .body(Body::from(zip_data))
                 .map_err(|e| ApiError::Internal(format!("Failed to build response: {}", e)))
         }
-        Err(e) => Err(ApiError::Internal(format!("Failed to create ZIP: {}", e))),
+        Err(e) => {
+            error!(generation_id = %generation_id, error = %e, "Failed to create ZIP file");
+            Err(ApiError::Internal(format!("Failed to create ZIP: {}", e)))
+        }
     }
 }
 
-async fn check_terraform(_: State<Arc<GenerationService>>) -> Result<Json<Value>, ApiError> {
-    let version = ValidationService::check_terraform();
+async fn check_terraform(
+    State(service): State<Arc<GenerationService>>,
+) -> Result<Json<Value>, ApiError> {
+    let version = ValidationService::check_terraform(service.terraform_cli());
     Ok(Json(serde_json::json!({
         "available": version.available,
-        "version": version.version
+        "version": version.version,
+        "product": version.product,
+        "is_supported": version.is_supported,
+        "supports_import_block": version.supports_import_block,
+        "binary": version.binary
     })))
 }
 
@@ -148,7 +174,7 @@ async fn validate_generation(
                 generation_id
             ))
         })?;
-    ValidationService::validate_generation(&entry.output_path)
+    ValidationService::validate_generation(service.terraform_cli(), &entry.output_path)
         .await
         .map(|result| {
             Json(serde_json::json!({
@@ -157,7 +183,10 @@ async fn validate_generation(
                 "warnings": result.warnings
             }))
         })
-        .map_err(|e| ApiError::Internal(e.to_string()))
+        .map_err(|e| {
+            warn!(generation_id = %generation_id, error = %e, "Validation failed");
+            ApiError::Internal(e.to_string())
+        })
 }
 
 async fn check_format(
@@ -173,7 +202,7 @@ async fn check_format(
                 generation_id
             ))
         })?;
-    ValidationService::check_format(&entry.output_path)
+    ValidationService::check_format(service.terraform_cli(), &entry.output_path)
         .await
         .map(|result| {
             Json(serde_json::json!({
@@ -182,7 +211,10 @@ async fn check_format(
                 "files_changed": result.files_changed
             }))
         })
-        .map_err(|e| ApiError::Internal(e.to_string()))
+        .map_err(|e| {
+            warn!(generation_id = %generation_id, error = %e, "Format check failed");
+            ApiError::Internal(e.to_string())
+        })
 }
 
 async fn format_code(
@@ -198,7 +230,7 @@ async fn format_code(
                 generation_id
             ))
         })?;
-    ValidationService::format_code(&entry.output_path)
+    ValidationService::format_code(service.terraform_cli(), &entry.output_path)
         .await
         .map(|files| {
             Json(serde_json::json!({
@@ -206,7 +238,71 @@ async fn format_code(
                 "files_formatted": files
             }))
         })
-        .map_err(|e| ApiError::Internal(e.to_string()))
+        .map_err(|e| {
+            warn!(generation_id = %generation_id, error = %e, "Format code failed");
+            ApiError::Internal(e.to_string())
+        })
+}
+
+/// POST /api/generate/terraform/organization
+///
+/// 組織スキャン結果からアカウント別にTerraformコードを生成する。
+#[cfg(feature = "multi-account")]
+async fn generate_terraform_organization(
+    State(service): State<Arc<GenerationService>>,
+    Json(request): Json<OrganizationGenerateRequest>,
+) -> Result<Json<Value>, ApiError> {
+    use crate::api::edition_guard::require_pro;
+
+    require_pro().map_err(|_| ApiError::Forbidden("Pro edition required".to_string()))?;
+
+    info!(
+        scan_id = %request.scan_id,
+        account_count = request.accounts.len(),
+        "Starting organization Terraform generation"
+    );
+
+    let accounts: Vec<(String, String, serde_json::Value)> = request
+        .accounts
+        .into_iter()
+        .map(|a| (a.account_id, a.account_name, a.scan_data))
+        .collect();
+
+    match service
+        .generate_terraform_for_organization(accounts, request.config)
+        .await
+    {
+        Ok(response) => match serde_json::to_value(response) {
+            Ok(value) => Ok(Json(value)),
+            Err(e) => {
+                error!(error = %e, "Failed to serialize organization generation response");
+                Err(ApiError::Internal(format!(
+                    "Failed to serialize response: {}",
+                    e
+                )))
+            }
+        },
+        Err(e) => {
+            error!(scan_id = %request.scan_id, error = %e, "Organization generation failed");
+            Err(ApiError::Internal(e.to_string()))
+        }
+    }
+}
+
+#[cfg(feature = "multi-account")]
+#[derive(serde::Deserialize)]
+struct OrganizationGenerateRequest {
+    scan_id: String,
+    config: crate::models::GenerationConfig,
+    accounts: Vec<AccountGenerateInput>,
+}
+
+#[cfg(feature = "multi-account")]
+#[derive(serde::Deserialize)]
+struct AccountGenerateInput {
+    account_id: String,
+    account_name: String,
+    scan_data: serde_json::Value,
 }
 
 #[cfg(test)]
@@ -230,7 +326,7 @@ mod tests {
     #[tokio::test]
     async fn test_check_terraform_endpoint() {
         let app = create_test_app();
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let response = server.get("/api/generate/terraform/check").await;
 
@@ -255,7 +351,7 @@ mod tests {
     #[tokio::test]
     async fn test_generate_terraform_endpoint_invalid_scan_id() {
         let app = create_test_app();
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let response = server
             .post("/api/generate/terraform")
@@ -284,7 +380,7 @@ mod tests {
     #[tokio::test]
     async fn test_generate_terraform_endpoint_with_selected_resources() {
         let app = create_test_app();
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let mut selected_resources = HashMap::new();
         selected_resources.insert("users".to_string(), json!(["user1", "user2"]));
@@ -316,7 +412,7 @@ mod tests {
     #[tokio::test]
     async fn test_download_generated_files_not_found() {
         let app = create_test_app();
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let non_existent_generation_id = "00000000-0000-0000-0000-000000000000";
 
@@ -344,7 +440,7 @@ mod tests {
     #[tokio::test]
     async fn test_validate_generation_not_found() {
         let app = create_test_app();
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let non_existent_generation_id = "00000000-0000-0000-0000-000000000000";
 
@@ -367,7 +463,7 @@ mod tests {
     #[tokio::test]
     async fn test_check_format_not_found() {
         let app = create_test_app();
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let non_existent_generation_id = "00000000-0000-0000-0000-000000000000";
 
@@ -390,7 +486,7 @@ mod tests {
     #[tokio::test]
     async fn test_format_code_not_found() {
         let app = create_test_app();
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let non_existent_generation_id = "00000000-0000-0000-0000-000000000000";
 
@@ -445,6 +541,7 @@ mod tests {
             scan_targets: HashMap::new(),
             filters: HashMap::new(),
             include_tags: true,
+            multi_account: None,
         };
         scan_service
             .insert_test_scan_data(
@@ -464,7 +561,7 @@ mod tests {
         let app = Router::new()
             .nest("/api/generate", router(generation_service))
             .layer(tower::ServiceBuilder::new().layer(tower_http::cors::CorsLayer::permissive()));
-        let server = axum_test::TestServer::new(app.into_make_service()).unwrap();
+        let server = axum_test::TestServer::new(app.into_make_service());
 
         let response = server
             .post("/api/generate/terraform")
@@ -493,7 +590,7 @@ mod tests {
     #[tokio::test]
     async fn test_preview_terraform_endpoint_not_found() {
         let app = create_test_app();
-        let server = axum_test::TestServer::new(app.into_make_service()).unwrap();
+        let server = axum_test::TestServer::new(app.into_make_service());
 
         let non_existent_generation_id = "00000000-0000-0000-0000-000000000001";
 

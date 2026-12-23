@@ -1,0 +1,68 @@
+resource "aws_cloudfront_distribution" "{{ resource_name }}" {
+  enabled             = {{ distribution.enabled | lower }}
+{% if distribution.comment %}
+  comment             = "{{ distribution.comment }}"
+{% endif %}
+{% if distribution.default_root_object %}
+  default_root_object = "{{ distribution.default_root_object }}"
+{% endif %}
+{% if distribution.price_class %}
+  price_class         = "{{ distribution.price_class }}"
+{% endif %}
+{% if distribution.web_acl_id %}
+  web_acl_id          = "{{ distribution.web_acl_id }}"
+{% endif %}
+{% if distribution.aliases %}
+
+  aliases = [
+{% for alias in distribution.aliases %}
+    "{{ alias }}",
+{% endfor %}
+  ]
+{% endif %}
+{% if distribution.origins %}
+{% for origin in distribution.origins %}
+
+  origin {
+    origin_id   = "{{ origin.id }}"
+    domain_name = "{{ origin.domain_name }}"
+{% if origin.origin_path %}
+    origin_path = "{{ origin.origin_path }}"
+{% endif %}
+  }
+{% endfor %}
+{% endif %}
+
+  default_cache_behavior {
+    allowed_methods        = ["GET", "HEAD"]
+    cached_methods         = ["GET", "HEAD"]
+    target_origin_id       = "{{ distribution.origins[0].id if distribution.origins else 'default' }}"
+    viewer_protocol_policy = "redirect-to-https"
+
+    forwarded_values {
+      query_string = false
+
+      cookies {
+        forward = "none"
+      }
+    }
+  }
+
+  restrictions {
+    geo_restriction {
+      restriction_type = "none"
+    }
+  }
+
+  viewer_certificate {
+    cloudfront_default_certificate = true
+  }
+{% if distribution.tags %}
+
+  tags = {
+{% for key in distribution.tags %}
+    "{{ key }}" = "{{ distribution.tags[key] }}"
+{% endfor %}
+  }
+{% endif %}
+}

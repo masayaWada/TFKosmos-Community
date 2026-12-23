@@ -1,0 +1,27 @@
+resource "azurerm_cosmosdb_account" "{{ resource_name }}" {
+  name                = "{{ account.name }}"
+{% if account.resource_group %}
+  resource_group_name = "{{ account.resource_group }}"
+{% endif %}
+{% if account.location %}
+  location            = "{{ account.location }}"
+{% endif %}
+  offer_type          = "{{ account.database_account_offer_type | default('Standard') }}"
+{% if account.kind %}
+  kind                = "{{ account.kind }}"
+{% endif %}
+{% if account.enable_automatic_failover is defined %}
+  enable_automatic_failover = {{ account.enable_automatic_failover | lower }}
+{% endif %}
+
+  consistency_policy {
+    consistency_level = "{{ account.consistency_level | default('Session') }}"
+  }
+
+  geo_location {
+{% if account.location %}
+    location          = "{{ account.location }}"
+{% endif %}
+    failover_priority = 0
+  }
+}

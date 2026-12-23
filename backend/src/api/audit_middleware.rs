@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use axum::{body::Body, extract::Request, middleware::Next, response::Response};
 use std::sync::Arc;
 
@@ -222,7 +223,7 @@ mod tests {
             .layer(middleware::from_fn(audit_middleware))
             .layer(axum::Extension(audit_service));
 
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
         let response = server.post("/api/scan/start").await;
         assert_eq!(response.status_code().as_u16(), 200);
     }

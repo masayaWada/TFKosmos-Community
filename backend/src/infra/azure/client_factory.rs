@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -5,6 +6,7 @@ use tokio::process::Command;
 
 use crate::models::{AzureResourceGroup, AzureSubscription, ConnectionTestResponse};
 
+#[allow(dead_code)]
 pub struct AzureClientFactory;
 
 impl AzureClientFactory {

@@ -1114,6 +1114,95 @@ Claudeに以下のように指示してください：
 
 ---
 
+## 4.9 AWS新リソースタブテスト
+
+**前提条件**: モックサーバー（`tests/mock/server.js`）を使用してスキャンを実行済みであること。
+
+### テストケース 4.9.1-4.9.18: 各新AWSリソースタブの表示・データ確認
+
+以下の各タブについて同一手順でテストを実施する:
+
+| テスト | タブID | タブラベル | 確認データ |
+|--------|--------|-----------|-----------|
+| 4.9.1 | ecs_clusters | ECS Clusters | `prod-cluster` |
+| 4.9.2 | ecs_services | ECS Services | `web-service` |
+| 4.9.3 | ecs_task_definitions | Task Definitions | `web-task` |
+| 4.9.4 | eks_clusters | EKS Clusters | `prod-eks` |
+| 4.9.5 | eks_node_groups | EKS Node Groups | `prod-nodes` |
+| 4.9.6 | secrets | Secrets | `prod/db-password` |
+| 4.9.7 | sqs_queues | SQS Queues | `order-queue` |
+| 4.9.8 | hosted_zones | Hosted Zones | `example.com.` |
+| 4.9.9 | route53_records | Route53 Records | `www.example.com` |
+| 4.9.10 | kms_keys | KMS Keys | `a1b2c3d4` |
+| 4.9.11 | kms_aliases | KMS Aliases | `alias/my-key` |
+| 4.9.12 | cloudfront_distributions | CloudFront Distributions | `E1234567890ABC` |
+| 4.9.13 | rest_apis | REST APIs | `PetStore API` |
+| 4.9.14 | http_apis | HTTP APIs | `WebSocket API` |
+| 4.9.15 | waf_web_acls | WAF Web ACLs | `prod-web-acl` |
+| 4.9.16 | waf_rule_groups | WAF Rule Groups | `custom-rules` |
+| 4.9.17 | eventbridge_rules | EventBridge Rules | `daily-cleanup` |
+| 4.9.18 | eventbridge_targets | EventBridge Targets | `lambda-target-1` |
+
+**手順（各テスト共通）**:
+1. `/resources/mock-scan-id-001` にアクセス
+2. 対象タブをクリック
+3. ページスナップショットを取得
+4. テーブルに確認データが表示されることを確認
+
+**期待結果**:
+- タブが存在し、クリックでアクティブになる
+- テーブルにモックデータが少なくとも1行表示される
+
+**実行**:
+```
+# 実装コマンド例（ECS Clustersの場合）
+1. mcp__playwright__browser_navigate({ url: "http://localhost:5173/resources/mock-scan-id-001" })
+2. mcp__playwright__browser_click({ element: "ECS Clusters tab" })
+3. mcp__playwright__browser_wait_for({ time: 1 })
+4. mcp__playwright__browser_snapshot({})
+5. "prod-cluster" がテーブルに表示されることを確認
+```
+
+---
+
+## 4.10 Azure新リソースタブテスト
+
+**前提条件**: Azureスキャン結果がある状態でリソースページにアクセスすること。
+
+### テストケース 4.10.1-4.10.7: 各新Azureリソースタブの表示・データ確認
+
+| テスト | タブID | タブラベル | 確認データ |
+|--------|--------|-----------|-----------|
+| 4.10.1 | aks_clusters | AKS Clusters | `prod-aks` |
+| 4.10.2 | cosmosdb_accounts | Cosmos DB Accounts | `prod-cosmos` |
+| 4.10.3 | cosmosdb_databases | Cosmos DB Databases | `appdb` |
+| 4.10.4 | key_vaults | Key Vaults | `prod-kv` |
+| 4.10.5 | frontdoor_profiles | Front Door | `prod-fd` |
+| 4.10.6 | application_gateways | App Gateway | `prod-appgw` |
+| 4.10.7 | eventhub_namespaces | Event Hub | `prod-eh` |
+
+**手順（各テスト共通）**: 4.9と同様
+
+---
+
+## 4.11 スキャンサマリー新リソースカウントテスト
+
+### テストケース 4.11.1: 新リソースタイプの件数がサマリーに表示される
+
+**目的**: ScanResultSummaryコンポーネントに新リソースタイプの件数が表示されることを確認する
+
+**手順**:
+1. `/resources/mock-scan-id-001` にアクセス
+2. スキャン結果サマリーセクションを確認
+3. 新リソースタイプ（ECS Clusters, EKS Clusters等）の件数が表示されることを確認
+
+**期待結果**:
+- サマリーに `ecs_clusters: 1`, `eks_clusters: 1` 等の件数が表示される
+
+**結果**: [ ] 成功 / [ ] 失敗
+
+---
+
 ## テスト結果サマリー
 
 ### 4.1 画面表示テスト
@@ -1173,6 +1262,38 @@ Claudeに以下のように指示してください：
 - [ ] 4.8.3 凡例の表示
 - [ ] 4.8.4 ズーム・パン操作
 - [ ] 4.8.5 ミニマップの表示
+
+### 4.9 AWS新リソースタブテスト
+- [ ] 4.9.1 ECS Clustersタブの表示・データ確認
+- [ ] 4.9.2 ECS Servicesタブの表示・データ確認
+- [ ] 4.9.3 Task Definitionsタブの表示・データ確認
+- [ ] 4.9.4 EKS Clustersタブの表示・データ確認
+- [ ] 4.9.5 EKS Node Groupsタブの表示・データ確認
+- [ ] 4.9.6 Secretsタブの表示・データ確認
+- [ ] 4.9.7 SQS Queuesタブの表示・データ確認
+- [ ] 4.9.8 Hosted Zonesタブの表示・データ確認
+- [ ] 4.9.9 Route53 Recordsタブの表示・データ確認
+- [ ] 4.9.10 KMS Keysタブの表示・データ確認
+- [ ] 4.9.11 KMS Aliasesタブの表示・データ確認
+- [ ] 4.9.12 CloudFront Distributionsタブの表示・データ確認
+- [ ] 4.9.13 REST APIsタブの表示・データ確認
+- [ ] 4.9.14 HTTP APIsタブの表示・データ確認
+- [ ] 4.9.15 WAF Web ACLsタブの表示・データ確認
+- [ ] 4.9.16 WAF Rule Groupsタブの表示・データ確認
+- [ ] 4.9.17 EventBridge Rulesタブの表示・データ確認
+- [ ] 4.9.18 EventBridge Targetsタブの表示・データ確認
+
+### 4.10 Azure新リソースタブテスト
+- [ ] 4.10.1 AKS Clustersタブの表示・データ確認
+- [ ] 4.10.2 Cosmos DB Accountsタブの表示・データ確認
+- [ ] 4.10.3 Cosmos DB Databasesタブの表示・データ確認
+- [ ] 4.10.4 Key Vaultsタブの表示・データ確認
+- [ ] 4.10.5 Front Doorタブの表示・データ確認
+- [ ] 4.10.6 App Gatewayタブの表示・データ確認
+- [ ] 4.10.7 Event Hubタブの表示・データ確認
+
+### 4.11 スキャンサマリー新リソースカウントテスト
+- [ ] 4.11.1 新リソースタイプの件数がサマリーに表示される
 
 ---
 

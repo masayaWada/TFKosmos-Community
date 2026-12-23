@@ -1,0 +1,40 @@
+resource "aws_eks_node_group" "{{ resource_name }}" {
+  cluster_name    = "{{ node_group.cluster_name }}"
+  node_group_name = "{{ node_group.node_group_name }}"
+{% if node_group.instance_types %}
+
+  instance_types = [
+{% for it in node_group.instance_types %}
+    "{{ it }}",
+{% endfor %}
+  ]
+{% endif %}
+{% if node_group.ami_type %}
+  ami_type = "{{ node_group.ami_type }}"
+{% endif %}
+{% if node_group.disk_size %}
+  disk_size = {{ node_group.disk_size }}
+{% endif %}
+{% if node_group.scaling_config %}
+
+  scaling_config {
+{% if node_group.scaling_config.min_size is defined %}
+    min_size     = {{ node_group.scaling_config.min_size }}
+{% endif %}
+{% if node_group.scaling_config.max_size is defined %}
+    max_size     = {{ node_group.scaling_config.max_size }}
+{% endif %}
+{% if node_group.scaling_config.desired_size is defined %}
+    desired_size = {{ node_group.scaling_config.desired_size }}
+{% endif %}
+  }
+{% endif %}
+{% if node_group.tags %}
+
+  tags = {
+{% for key in node_group.tags %}
+    "{{ key }}" = "{{ node_group.tags[key] }}"
+{% endfor %}
+  }
+{% endif %}
+}

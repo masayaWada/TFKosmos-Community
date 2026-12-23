@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! スキャン設定のインポート/エクスポートと管理
 //!
 //! JSON形式での設定の保存・読み込み・一覧を提供します。
@@ -101,7 +102,7 @@ impl ConfigManagementService {
             }
         }
 
-        configs.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
+        configs.sort_by_key(|b| std::cmp::Reverse(b.modified_at));
         Ok(configs)
     }
 
@@ -164,6 +165,7 @@ mod tests {
             scan_targets: HashMap::from([("users".to_string(), true), ("roles".to_string(), true)]),
             filters: HashMap::new(),
             include_tags: true,
+            multi_account: None,
         }
     }
 

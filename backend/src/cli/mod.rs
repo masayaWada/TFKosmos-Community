@@ -10,6 +10,19 @@ use std::path::PathBuf;
     version
 )]
 pub struct Cli {
+    /// 使用する Terraform 互換バイナリ（例: `terraform` または `tofu`）
+    ///
+    /// 環境変数 `TFKOSMOS_TERRAFORM_BINARY` でも指定可能。
+    /// 未指定の場合は `~/.tfkosmos/config.json` の設定→PATH 自動検出
+    /// →`terraform` の順でフォールバックする。
+    #[arg(
+        long,
+        global = true,
+        env = "TFKOSMOS_TERRAFORM_BINARY",
+        value_name = "BINARY"
+    )]
+    pub terraform_binary: Option<String>,
+
     #[command(subcommand)]
     pub command: Option<Commands>,
 }

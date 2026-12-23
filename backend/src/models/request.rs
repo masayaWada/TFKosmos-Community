@@ -88,6 +88,28 @@ pub struct ScanConfig {
     /// 大規模環境ではfalseにすることでスキャン速度が向上
     #[serde(default = "default_true")]
     pub include_tags: bool,
+
+    // Multi-account options (Pro+)
+    /// マルチアカウントスキャン設定
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multi_account: Option<MultiAccountConfig>,
+}
+
+/// マルチアカウントスキャン設定【Pro】
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct MultiAccountConfig {
+    /// スキャン対象のアカウントIDリスト（空の場合は組織全体）
+    #[serde(default)]
+    pub target_accounts: Vec<String>,
+    /// AssumeRole に使用するロール名（各アカウントに存在する前提）
+    pub cross_account_role_name: String,
+    /// 並行スキャンの最大同時実行数
+    #[serde(default = "default_concurrency")]
+    pub max_concurrency: usize,
+}
+
+fn default_concurrency() -> usize {
+    5
 }
 
 impl ScanConfig {
@@ -149,6 +171,25 @@ pub struct GenerationConfig {
     pub generate_readme: bool,
     #[serde(default)]
     pub selected_resources: HashMap<String, Vec<serde_json::Value>>,
+    /// インポート形式: "script"（デフォルト: import.sh/ps1）または "block"（Terraform 1.5+ import ブロック）
+    #[serde(default = "default_import_format")]
+    pub import_format: String,
+    /// モジュール化コード生成を有効にする（Pro）
+    #[serde(default)]
+    pub modular: bool,
+    /// モジュール分割方式: "by_service"（サービス別）, "by_function"（機能別）, "custom"（カスタム）
+    #[serde(default = "default_modular_strategy")]
+    pub modular_strategy: String,
+    /// 公開モジュール（terraform-aws-modules等）を使用する
+    #[serde(default)]
+    pub use_public_modules: bool,
+    /// 生成スクリプト・README に埋め込む CLI バイナリ名（"terraform" または "tofu" 等）
+    #[serde(default = "default_terraform_binary")]
+    pub terraform_binary: String,
+}
+
+fn default_terraform_binary() -> String {
+    "terraform".to_string()
 }
 
 fn default_file_split_rule() -> String {
@@ -161,6 +202,14 @@ fn default_naming_convention() -> String {
 
 fn default_import_script_format() -> String {
     "sh".to_string()
+}
+
+fn default_import_format() -> String {
+    "script".to_string()
+}
+
+fn default_modular_strategy() -> String {
+    "by_service".to_string()
 }
 
 fn default_true() -> bool {
@@ -187,6 +236,7 @@ mod tests {
             scan_targets: HashMap::new(),
             filters: HashMap::new(),
             include_tags: true,
+            multi_account: None,
         }
     }
 
@@ -206,6 +256,7 @@ mod tests {
             scan_targets: HashMap::new(),
             filters: HashMap::new(),
             include_tags: true,
+            multi_account: None,
         }
     }
 

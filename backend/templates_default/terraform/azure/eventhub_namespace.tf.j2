@@ -1,0 +1,13 @@
+resource "azurerm_eventhub_namespace" "{{ resource_name }}" {
+  name                = "{{ namespace.name }}"
+{% if namespace.resource_group %}
+  resource_group_name = "{{ namespace.resource_group }}"
+{% endif %}
+{% if namespace.location %}
+  location            = "{{ namespace.location }}"
+{% endif %}
+  sku                 = "{{ namespace.sku | default('Standard') }}"
+{% if namespace.capacity %}
+  capacity            = {{ namespace.capacity }}
+{% endif %}
+}

@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use axum::{extract::State, response::Json, routing::post, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -314,7 +315,7 @@ mod tests {
     async fn test_aws_connection_endpoint_success() {
         let service = create_mock_service_all_success();
         let app = create_test_app(service);
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let response = server
             .post("/api/connection/aws/test")
@@ -340,7 +341,7 @@ mod tests {
     async fn test_aws_connection_endpoint_with_profile() {
         let service = create_mock_service_all_success();
         let app = create_test_app(service);
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let response = server
             .post("/api/connection/aws/test")
@@ -363,7 +364,7 @@ mod tests {
     async fn test_aws_connection_rejects_invalid_profile_name() {
         let service = create_mock_service_all_success();
         let app = create_test_app(service);
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let response = server
             .post("/api/connection/aws/test")
@@ -385,7 +386,7 @@ mod tests {
     async fn test_aws_login_rejects_invalid_profile_name() {
         let service = create_mock_service_all_success();
         let app = create_test_app(service);
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let response = server
             .post("/api/connection/aws/login")
@@ -405,7 +406,7 @@ mod tests {
     async fn test_azure_connection_endpoint() {
         let service = create_mock_service_all_success();
         let app = create_test_app(service);
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let response = server
             .post("/api/connection/azure/test")
@@ -428,7 +429,7 @@ mod tests {
     async fn test_azure_connection_endpoint_with_service_principal() {
         let service = create_mock_service_all_success();
         let app = create_test_app(service);
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let mut service_principal_config = HashMap::new();
         service_principal_config.insert("client_id".to_string(), "test-client-id".to_string());
@@ -455,7 +456,7 @@ mod tests {
     async fn test_list_azure_subscriptions_uses_post() {
         let service = create_mock_service_all_success();
         let app = create_test_app(service);
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let response = server
             .post("/api/connection/azure/subscriptions")
@@ -482,7 +483,7 @@ mod tests {
     async fn test_list_azure_subscriptions_with_service_principal() {
         let service = create_mock_service_all_success();
         let app = create_test_app(service);
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let response = server
             .post("/api/connection/azure/subscriptions")
@@ -505,7 +506,7 @@ mod tests {
     async fn test_list_azure_resource_groups_uses_post() {
         let service = create_mock_service_all_success();
         let app = create_test_app(service);
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let response = server
             .post("/api/connection/azure/resource-groups")
@@ -533,7 +534,7 @@ mod tests {
     async fn test_list_azure_resource_groups_missing_subscription_id() {
         let service = create_mock_service_all_success();
         let app = create_test_app(service);
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         // subscription_id なしでリクエスト → 422 Unprocessable Entity (デシリアライズエラー)
         let response = server
@@ -555,7 +556,7 @@ mod tests {
     async fn test_azure_subscriptions_get_method_not_allowed() {
         let service = create_mock_service_all_success();
         let app = create_test_app(service);
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         // GETは許可されなくなった（POSTのみ）
         let response = server.get("/api/connection/azure/subscriptions").await;
@@ -571,7 +572,7 @@ mod tests {
     async fn test_azure_resource_groups_get_method_not_allowed() {
         let service = create_mock_service_all_success();
         let app = create_test_app(service);
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let response = server.get("/api/connection/azure/resource-groups").await;
 
@@ -590,7 +591,7 @@ mod tests {
 
         let service = Arc::new(ConnectionService::new(Arc::new(mock)));
         let app = create_test_app(service);
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let response = server
             .post("/api/connection/aws/test")
@@ -612,7 +613,7 @@ mod tests {
 
         let service = Arc::new(ConnectionService::new(Arc::new(mock)));
         let app = create_test_app(service);
-        let server = TestServer::new(app.into_make_service()).unwrap();
+        let server = TestServer::new(app.into_make_service());
 
         let response = server
             .post("/api/connection/azure/test")

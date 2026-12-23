@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use axum::{
     extract::{Path, State},
     response::Json,
@@ -8,18 +9,107 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use crate::api::error::{ApiError, ErrorResponse};
+use crate::infra::terraform::cli::TerraformCli;
+use crate::infra::terraform::cli_config::TerraformCliConfig;
 use crate::models::ScanConfig;
 use crate::services::config_management_service::ConfigManagementService;
+use crate::services::global_config_service::GlobalConfigService;
 
 pub fn router(service: Arc<ConfigManagementService>) -> Router {
     Router::new()
         .route("/export", post(export_config))
         .route("/import", post(import_config))
         .route("/saved", get(list_saved_configs))
-        .route("/save/:name", post(save_config))
-        .route("/load/:name", get(load_config))
-        .route("/delete/:name", delete(delete_config))
+        .route("/save/{name}", post(save_config))
+        .route("/load/{name}", get(load_config))
+        .route("/delete/{name}", delete(delete_config))
         .with_state(service)
+}
+
+/// グローバル設定（per-machine）の専用ルーター
+pub fn global_router(service: Arc<GlobalConfigService>) -> Router {
+    Router::new()
+        .route("/global", get(get_global_config).put(put_global_config))
+        .route("/global/terraform/detect", post(detect_terraform_binary))
+        .with_state(service)
+}
+
+#[derive(serde::Serialize)]
+struct GlobalConfigResponse {
+    terraform: TerraformBinaryInfo,
+}
+
+#[derive(serde::Serialize)]
+struct TerraformBinaryInfo {
+    config: TerraformCliConfig,
+    detected: Option<crate::infra::terraform::cli::TerraformVersion>,
+}
+
+#[derive(serde::Deserialize)]
+struct UpdateGlobalConfigRequest {
+    #[serde(default)]
+    terraform: Option<TerraformCliConfig>,
+}
+
+async fn get_global_config(
+    State(service): State<Arc<GlobalConfigService>>,
+) -> Result<Json<GlobalConfigResponse>, ApiError> {
+    let cfg = service.current().await;
+    let detected = TerraformCli::new(Arc::new(cfg.terraform.clone()))
+        .version()
+        .ok();
+    Ok(Json(GlobalConfigResponse {
+        terraform: TerraformBinaryInfo {
+            config: cfg.terraform,
+            detected,
+        },
+    }))
+}
+
+async fn put_global_config(
+    State(service): State<Arc<GlobalConfigService>>,
+    Json(request): Json<UpdateGlobalConfigRequest>,
+) -> Result<Json<GlobalConfigResponse>, ApiError> {
+    let mut current = service.current().await;
+    if let Some(tf) = request.terraform {
+        // バリデーション: 実在チェック
+        tf.validate().map_err(|e| {
+            ApiError::Validation(format!("Terraform バイナリ設定が無効です: {}", e))
+        })?;
+        current.terraform = tf;
+    }
+
+    let saved = service
+        .save(current)
+        .await
+        .map_err(|e| ApiError::Internal(format!("グローバル設定の保存に失敗: {}", e)))?;
+
+    let detected = TerraformCli::new(Arc::new(saved.terraform.clone()))
+        .version()
+        .ok();
+    Ok(Json(GlobalConfigResponse {
+        terraform: TerraformBinaryInfo {
+            config: saved.terraform,
+            detected,
+        },
+    }))
+}
+
+#[derive(serde::Serialize)]
+struct DetectResponse {
+    config: TerraformCliConfig,
+    detected: Option<crate::infra::terraform::cli::TerraformVersion>,
+}
+
+async fn detect_terraform_binary(
+    State(_service): State<Arc<GlobalConfigService>>,
+) -> Result<Json<DetectResponse>, ApiError> {
+    let auto = TerraformCliConfig::auto_detect();
+    let detected = TerraformCli::new(Arc::new(auto.clone())).version().ok();
+    Ok(Json(DetectResponse {
+        config: auto,
+        detected,
+    }))
 }
 
 #[utoipa::path(
@@ -186,7 +276,7 @@ mod tests {
         let app = Router::new()
             .nest("/api/config", router(service))
             .layer(ServiceBuilder::new().layer(CorsLayer::permissive()));
-        TestServer::new(app.into_make_service()).unwrap()
+        TestServer::new(app.into_make_service())
     }
 
     #[tokio::test]
@@ -285,5 +375,164 @@ mod tests {
         assert_eq!(response.status_code().as_u16(), 200);
         let body: Value = response.json();
         assert_eq!(body["message"], "Config deleted");
+    }
+
+    // ---------------------------------------------------------------------
+    // global_router (Terraform/OpenTofu バイナリ設定 API) のテスト
+    // ---------------------------------------------------------------------
+
+    fn create_global_test_app(tmp: &TempDir) -> TestServer {
+        let service = Arc::new(GlobalConfigService::with_path(
+            tmp.path().join("config.json"),
+        ));
+        let app = Router::new()
+            .nest("/api/config", global_router(service))
+            .layer(ServiceBuilder::new().layer(CorsLayer::permissive()));
+        TestServer::new(app.into_make_service())
+    }
+
+    #[tokio::test]
+    async fn test_get_global_config_default() {
+        let tmp = TempDir::new().unwrap();
+        let server = create_global_test_app(&tmp);
+
+        let response = server.get("/api/config/global").await;
+        assert_eq!(response.status_code().as_u16(), 200);
+
+        let body: Value = response.json();
+        assert!(body["terraform"].is_object());
+        assert_eq!(body["terraform"]["config"]["binary_name"], "terraform");
+        // detected キーは存在する（available の真偽は環境依存）
+        assert!(body["terraform"].get("detected").is_some());
+    }
+
+    #[tokio::test]
+    async fn test_put_global_config_invalid_empty_binary_returns_400() {
+        let tmp = TempDir::new().unwrap();
+        let server = create_global_test_app(&tmp);
+
+        let response = server
+            .put("/api/config/global")
+            .json(&json!({
+                "terraform": {
+                    "binary_name": ""
+                }
+            }))
+            .await;
+        assert_eq!(response.status_code().as_u16(), 400);
+    }
+
+    #[tokio::test]
+    async fn test_put_global_config_invalid_path_returns_400() {
+        let tmp = TempDir::new().unwrap();
+        let server = create_global_test_app(&tmp);
+
+        let response = server
+            .put("/api/config/global")
+            .json(&json!({
+                "terraform": {
+                    "binary_name": "tofu",
+                    "binary_path": "/definitely/does/not/exist/tofu"
+                }
+            }))
+            .await;
+        assert_eq!(response.status_code().as_u16(), 400);
+    }
+
+    #[tokio::test]
+    async fn test_put_global_config_nonexistent_binary_returns_400() {
+        let tmp = TempDir::new().unwrap();
+        let server = create_global_test_app(&tmp);
+
+        let response = server
+            .put("/api/config/global")
+            .json(&json!({
+                "terraform": {
+                    "binary_name": "definitely_not_a_real_binary_xyz"
+                }
+            }))
+            .await;
+        assert_eq!(response.status_code().as_u16(), 400);
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn test_put_global_config_with_existing_binary_path_persists() {
+        let tmp = TempDir::new().unwrap();
+        let server = create_global_test_app(&tmp);
+
+        // /bin/sh は unix 系では常に存在する
+        let response = server
+            .put("/api/config/global")
+            .json(&json!({
+                "terraform": {
+                    "binary_name": "sh",
+                    "binary_path": "/bin/sh"
+                }
+            }))
+            .await;
+        assert_eq!(response.status_code().as_u16(), 200);
+
+        // ディスクに書き込まれていることを検証
+        let path = tmp.path().join("config.json");
+        assert!(path.exists());
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert!(content.contains("\"binary_name\""));
+        assert!(content.contains("sh"));
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn test_put_then_get_returns_saved_config() {
+        let tmp = TempDir::new().unwrap();
+        let server = create_global_test_app(&tmp);
+
+        // 設定を保存
+        let put_response = server
+            .put("/api/config/global")
+            .json(&json!({
+                "terraform": {
+                    "binary_name": "sh",
+                    "binary_path": "/bin/sh"
+                }
+            }))
+            .await;
+        assert_eq!(put_response.status_code().as_u16(), 200);
+
+        // GET で取得
+        let get_response = server.get("/api/config/global").await;
+        assert_eq!(get_response.status_code().as_u16(), 200);
+        let body: Value = get_response.json();
+        assert_eq!(body["terraform"]["config"]["binary_name"], "sh");
+    }
+
+    #[tokio::test]
+    async fn test_put_global_config_without_terraform_field_succeeds() {
+        // terraform フィールド未指定でも 200（既存設定維持）
+        let tmp = TempDir::new().unwrap();
+        let server = create_global_test_app(&tmp);
+
+        let response = server.put("/api/config/global").json(&json!({})).await;
+        assert_eq!(response.status_code().as_u16(), 200);
+    }
+
+    #[tokio::test]
+    async fn test_detect_terraform_binary_returns_config() {
+        let tmp = TempDir::new().unwrap();
+        let server = create_global_test_app(&tmp);
+
+        let response = server.post("/api/config/global/terraform/detect").await;
+        assert_eq!(response.status_code().as_u16(), 200);
+
+        let body: Value = response.json();
+        // PATH の terraform/tofu の有無に関わらず、auto_detect は terraform / tofu のいずれかを返す
+        let binary_name = body["config"]["binary_name"].as_str().unwrap();
+        assert!(
+            binary_name == "terraform" || binary_name == "tofu",
+            "unexpected binary_name: {}",
+            binary_name
+        );
+        // detected キーは存在する
+        assert!(body.get("detected").is_some());
     }
 }
