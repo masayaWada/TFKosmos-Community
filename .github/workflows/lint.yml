@@ -16,16 +16,20 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v1
+        uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           toolchain: stable
           components: rustfmt, clippy
+          # v2 は未使用の依存の警告もエラーにする。Community 版では使わない依存が残るため、
+          # v1 と同じく rustc の警告だけをエラーにする
+          build-warnings: warn
+          rustflags: -D warnings
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@v2.9.1
+        uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: backend
           prefix-key: lint-${{ env.RUST_CACHE_BUST }}

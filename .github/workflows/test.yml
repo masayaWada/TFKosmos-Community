@@ -18,7 +18,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v4
@@ -27,13 +27,17 @@ jobs:
           terraform_wrapper: false
 
       - name: Setup Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v1
+        uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           toolchain: stable
           components: llvm-tools-preview
+          # v2 は未使用の依存の警告もエラーにする。Community 版では使わない依存が残るため、
+          # v1 と同じく rustc の警告だけをエラーにする
+          build-warnings: warn
+          rustflags: -D warnings
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@v2.9.1
+        uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: backend
           prefix-key: test-community-${{ env.RUST_CACHE_BUST }}
@@ -58,7 +62,7 @@ jobs:
             --ignore-filename-regex 'real_.*_client\.rs|real_azure_client\.rs|client_factory\.rs|main\.rs'
 
       - name: Upload backend coverage to Codecov
-        uses: codecov/codecov-action@v6
+        uses: codecov/codecov-action@v7
         with:
           files: ./backend/lcov.info
           flags: backend
