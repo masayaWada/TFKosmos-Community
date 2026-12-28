@@ -31,6 +31,10 @@ jobs:
         with:
           toolchain: stable
           components: llvm-tools-preview
+          # v2 は未使用の依存の警告もエラーにする。Community 版では使わない依存が残るため、
+          # v1 と同じく rustc の警告だけをエラーにする
+          build-warnings: warn
+          rustflags: -D warnings
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2.9.3
